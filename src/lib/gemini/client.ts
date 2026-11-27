@@ -89,7 +89,7 @@ STRICT SAFETY, ETHICAL & MEDICAL RULES:
     ];
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 25000);
+    const timeout = setTimeout(() => controller.abort(), 55000);
 
     const response = await fetch(endpoint, {
       method: 'POST',
