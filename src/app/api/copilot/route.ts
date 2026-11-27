@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { askGeminiCopilot } from '@/lib/gemini/client';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 30;
 
 export async function POST(request: NextRequest) {
   try {
