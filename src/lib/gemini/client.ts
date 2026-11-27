@@ -75,7 +75,7 @@ STRICT SAFETY, ETHICAL & MEDICAL RULES:
 5. Format responses clearly with concise bullet points under 200 words.`;
 
   try {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${apiKey}`;
+   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent?key=${apiKey}`;
 
     const contents = [
       ...conversationHistory.map((m) => ({
