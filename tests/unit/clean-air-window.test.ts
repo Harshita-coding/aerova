@@ -15,7 +15,7 @@ describe('Clean Air / Lower-Pollution Window Calculation', () => {
       { time: '2026-11-28T17:00', hourLabel: '17:00', pm2_5: 160, pm10: 200, nitrogen_dioxide: 45, ozone: 25, computedAqi: 210, category: 'Severe' },
     ];
 
-    const result = calculateCleanAirWindow(hourly, 3);
+    const result = calculateCleanAirWindow(hourly, 3)!;
 
     // Contiguous 3-hour minimum is indices 3, 4, 5 (13:00, 14:00, 15:00), completing at 16:00
     expect(result.startHour).toBe('13:00');
@@ -35,7 +35,7 @@ describe('Clean Air / Lower-Pollution Window Calculation', () => {
       { time: '2026-11-28T15:00', hourLabel: '15:00', pm2_5: 65, pm10: 80, nitrogen_dioxide: 20, ozone: 20, computedAqi: 156, category: 'Very Poor' },
     ];
 
-    const result = calculateCleanAirWindow(hourly, 2);
+    const result = calculateCleanAirWindow(hourly, 2)!;
     const startNum = parseInt(result.startHour.split(':')[0], 10);
     const endNum = parseInt(result.endHour.split(':')[0], 10);
 
@@ -53,7 +53,7 @@ describe('Clean Air / Lower-Pollution Window Calculation', () => {
       { time: '2026-11-29T02:00', hourLabel: '02:00', pm2_5: 190, pm10: 220, nitrogen_dioxide: 40, ozone: 10, computedAqi: 240, category: 'Severe' },
     ];
 
-    const result = calculateCleanAirWindow(hourly, 3);
+    const result = calculateCleanAirWindow(hourly, 3)!;
 
     // Contiguous 3-hour block with lowest PM2.5 is 23:00, 00:00, 01:00 -> completes at 02:00 on Next Day
     expect(result.startHour).toBe('23:00');
@@ -78,5 +78,43 @@ describe('Clean Air / Lower-Pollution Window Calculation', () => {
     expect(hourly[2].isCleanestWindow).toBe(true);  // 10:00
     expect(hourly[3].isCleanestWindow).toBe(true);  // 11:00
     expect(hourly[4].isCleanestWindow).toBe(false);
+  });
+});
+
+describe('Clean air window: edge cases', () => {
+  const h = (time: string, pm: number): HourlyAirData => ({
+    time, hourLabel: time.slice(11, 16), pm2_5: pm, pm10: pm, computedAqi: 100, category: 'Moderate',
+  });
+
+  it('returns null (never a made-up window) when there is no data', () => {
+    expect(calculateCleanAirWindow([], 3)).toBeNull();
+  });
+
+  it('handles fewer hours than the requested duration', () => {
+    const r = calculateCleanAirWindow([h('2026-11-28T10:00', 40), h('2026-11-28T11:00', 60)], 3);
+    expect(r?.avgPm25).toBe(50);
+    expect(r?.endHour).toBe('12:00');
+  });
+
+  it('marks a window ending exactly at midnight as ending next day', () => {
+    const r = calculateCleanAirWindow(
+      [h('2026-11-28T20:00', 90), h('2026-11-28T21:00', 20), h('2026-11-28T22:00', 20), h('2026-11-28T23:00', 20)],
+      3
+    );
+    expect(r?.displayRange).toBe('21:00 – 00:00 (Next Day)');
+    expect(r?.crossesMidnight).toBe(true);
+  });
+
+  it('does not depend on how the time string is formatted', () => {
+    const r = calculateCleanAirWindow(
+      [h('2026-11-28T22:00:00Z', 10), h('2026-11-28T23:00:00Z', 10), h('2026-11-29T00:00:00Z', 10), h('2026-11-29T01:00:00Z', 90)],
+      3
+    );
+    expect(r?.displayRange).toBe('22:00 – 01:00 (Next Day)');
+  });
+
+  it('picks the earliest window on ties', () => {
+    const r = calculateCleanAirWindow([h('2026-11-28T10:00', 30), h('2026-11-28T11:00', 30), h('2026-11-28T12:00', 30), h('2026-11-28T13:00', 30)], 2);
+    expect(r?.startHour).toBe('10:00');
   });
 });

@@ -1,34 +1,25 @@
 'use client';
 
 import React, { useState } from 'react';
-import { 
-  ShieldCheck, 
-  Users, 
-  Home, 
-  Navigation, 
-  CheckCircle2, 
-  ArrowRight,
-  Info
-} from 'lucide-react';
+import { CheckCircle2, ArrowRight } from 'lucide-react';
+import { Modal } from '@/components/ui/Modal';
 import { HouseholdProfile, CookingArrangement, CommuteMode } from '@/types/household';
 
 interface OnboardingModalProps {
-  isOpen: boolean;
   onClose: () => void;
   profile: HouseholdProfile;
   onSaveProfile: (updated: HouseholdProfile) => void;
 }
 
+const TITLE_ID = 'onboarding-title';
+
 export const OnboardingModal: React.FC<OnboardingModalProps> = ({
-  isOpen,
   onClose,
   profile,
   onSaveProfile,
 }) => {
   const [step, setStep] = useState(1);
   const [localProfile, setLocalProfile] = useState<HouseholdProfile>(profile);
-
-  if (!isOpen) return null;
 
   const handleFinish = () => {
     const updated = {
@@ -40,10 +31,9 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-      <div className="w-full max-w-xl rounded-2xl bg-aerova-surface border border-aerova-border shadow-2xl p-6 relative overflow-hidden">
+    <Modal labelledBy={TITLE_ID} onClose={onClose}>
         {/* Glow Header */}
-        <div className="absolute -top-16 -left-16 w-48 h-48 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
+        <div className="absolute -top-16 -left-16 w-48 h-48 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" aria-hidden="true" />
 
         {/* Step Indicator */}
         <div className="flex items-center justify-between pb-4 border-b border-aerova-border mb-6">
@@ -51,13 +41,14 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
             <span className="w-8 h-8 rounded-lg bg-emerald-950/80 border border-emerald-600/40 text-emerald-400 font-bold text-sm flex items-center justify-center">
               {step}/3
             </span>
-            <h2 className="text-lg font-bold text-aerova-cream">
+            <h2 id={TITLE_ID} className="text-lg font-bold text-aerova-cream">
               {step === 1 && 'Household Vulnerability Profile'}
               {step === 2 && 'Indoor Environment & Filtration'}
               {step === 3 && 'Daily Commute & Movement'}
             </h2>
           </div>
-          <button 
+          <button
+            type="button"
             onClick={onClose}
             className="text-xs text-aerova-muted hover:text-aerova-cream px-2 py-1"
           >
@@ -90,7 +81,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                 />
                 <div>
                   <div className="text-sm font-semibold text-aerova-cream">Children / Infants</div>
-                  <div className="text-[11px] text-aerova-muted">Breathe 2x more air per kg; playgrounds require stricter caps.</div>
+                  <div className="text-[11px] text-aerova-muted">Children breathe more air for their body size; AEROVA applies stricter triggers.</div>
                 </div>
               </label>
 
@@ -132,7 +123,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                 />
                 <div>
                   <div className="text-sm font-semibold text-aerova-cream">Asthma / Bronchial Issues</div>
-                  <div className="text-[11px] text-aerova-muted">Lowers hazard threshold; adds preventative medication checks.</div>
+                  <div className="text-[11px] text-aerova-muted">Lowers alert thresholds and adds reminders to keep your clinician&apos;s action plan handy.</div>
                 </div>
               </label>
 
@@ -153,7 +144,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                 />
                 <div>
                   <div className="text-sm font-semibold text-aerova-cream">Cardiovascular Sensitivity</div>
-                  <div className="text-[11px] text-aerova-muted">PM2.5 triggers systemic vascular inflammation.</div>
+                  <div className="text-[11px] text-aerova-muted">Fine particles are linked to extra strain on the heart; AEROVA applies stricter triggers.</div>
                 </div>
               </label>
             </div>
@@ -192,10 +183,11 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
               </div>
 
               <div className="p-3 rounded-xl bg-aerova-card border border-aerova-border">
-                <label className="block text-sm font-semibold text-aerova-cream mb-1">
-                  Primary Cooking Fuel & Kitchen Setup
+                <label htmlFor="ob-cooking" className="block text-sm font-semibold text-aerova-cream mb-1">
+                  Primary Cooking Fuel &amp; Kitchen Setup
                 </label>
                 <select
+                  id="ob-cooking"
                   value={localProfile.homeEnvironment.cookingArrangement}
                   onChange={(e) =>
                     setLocalProfile({
@@ -247,10 +239,11 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
 
             <div className="space-y-3 pt-2">
               <div className="p-3 rounded-xl bg-aerova-card border border-aerova-border">
-                <label className="block text-sm font-semibold text-aerova-cream mb-1">
+                <label htmlFor="ob-commute" className="block text-sm font-semibold text-aerova-cream mb-1">
                   Primary Daily Commute Mode
                 </label>
                 <select
+                  id="ob-commute"
                   value={localProfile.commuteHabits.primaryMode}
                   onChange={(e) =>
                     setLocalProfile({
@@ -304,6 +297,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
         <div className="flex items-center justify-between pt-6 border-t border-aerova-border mt-6">
           {step > 1 ? (
             <button
+              type="button"
               onClick={() => setStep(step - 1)}
               className="px-4 py-2 text-xs text-aerova-cream hover:bg-aerova-card rounded-lg transition-colors"
             >
@@ -315,23 +309,24 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
 
           {step < 3 ? (
             <button
+              type="button"
               onClick={() => setStep(step + 1)}
-              className="flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg transition-colors shadow-glow-emerald"
+              className="flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-emerald-700 hover:bg-emerald-600 text-white rounded-lg transition-colors shadow-glow-emerald"
             >
               <span>Continue</span>
-              <ArrowRight className="w-3.5 h-3.5" />
+              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           ) : (
             <button
+              type="button"
               onClick={handleFinish}
-              className="flex items-center gap-1.5 px-5 py-2 text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg transition-colors shadow-glow-emerald"
+              className="flex items-center gap-1.5 px-5 py-2 text-xs font-semibold bg-emerald-700 hover:bg-emerald-600 text-white rounded-lg transition-colors shadow-glow-emerald"
             >
-              <CheckCircle2 className="w-4 h-4" />
-              <span>Complete Setup & View Intelligence</span>
+              <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+              <span>Complete Setup &amp; View Intelligence</span>
             </button>
           )}
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 };

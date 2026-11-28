@@ -1,10 +1,16 @@
-// Multi-Scale AQI Calculator with Transparent Scale Attribution & Full US EPA Multi-Pollutant Methodology
-// Accurately implements US EPA AQI (40 CFR Part 58), European EAQI, and Indian CPCB NAQI.
-// Evaluates all available criteria pollutants (PM2.5, PM10, NO2, O3, CO, SO2) to determine the true governing AQI.
+// Multi-Scale AQI Calculator with transparent scale attribution.
+//
+// - US EPA AQI: maximum sub-index over every reported criteria pollutant.
+// - Indian CPCB NAQI: PM2.5 / PM10 sub-indices only (the gases are not used here).
+// - European EAQI: worst level over every reported pollutant (PM2.5, PM10, NO2, O3, SO2).
+//
+// Simplification (shown to users via AQI_METHOD_NOTE): the official indices are defined on
+// specific averaging periods (e.g. 24-hour PM). AEROVA applies the same breakpoints to the
+// hourly concentrations returned by the provider, so values are indicative, not regulatory.
 
 import { AQICategory, AQIScaleType, AQIStatus, PollutantValues } from '@/types/airQuality';
 
-interface Breakpoint {
+export interface Breakpoint {
   cLow: number;
   cHigh: number;
   iLow: number;
@@ -74,7 +80,7 @@ const INDIA_CPCB_PM25_BREAKPOINTS: Breakpoint[] = [
   { cLow: 61, cHigh: 90, iLow: 101, iHigh: 200 },    // Moderate
   { cLow: 91, cHigh: 120, iLow: 201, iHigh: 300 },   // Poor
   { cLow: 121, cHigh: 250, iLow: 301, iHigh: 400 },  // Very Poor
-  { cLow: 250, cHigh: 500, iLow: 401, iHigh: 500 },  // Severe
+  { cLow: 251, cHigh: 500, iLow: 401, iHigh: 500 },  // Severe
 ];
 
 // Indian CPCB PM10 Breakpoints (µg/m³)
@@ -87,276 +93,191 @@ const INDIA_CPCB_PM10_BREAKPOINTS: Breakpoint[] = [
   { cLow: 431, cHigh: 500, iLow: 401, iHigh: 500 },
 ];
 
-function interpolateIndex(c: number, breakpoints: Breakpoint[]): number {
-  if (c <= 0) return 0;
-  for (const bp of breakpoints) {
-    if (c >= bp.cLow && c <= bp.cHigh) {
-      const aqi = ((bp.iHigh - bp.iLow) / (bp.cHigh - bp.cLow)) * (c - bp.cLow) + bp.iLow;
-      return Math.round(aqi);
+
+export const AQI_METHOD_NOTE =
+  'AEROVA applies each index’s breakpoints to hourly concentrations from the data provider. ' +
+  'Official indices use specific averaging periods, so treat values as indicative rather than regulatory.';
+
+/**
+ * Linear interpolation of a concentration onto an index using the breakpoint table.
+ * Published tables leave small gaps between bands (e.g. 30 → 31 µg/m³) because they assume
+ * truncated concentrations; real data is not truncated, so values inside a gap are
+ * interpolated continuously between the neighbouring bands instead of falling through to 0.
+ */
+export function interpolateIndex(c: number, breakpoints: Breakpoint[]): number {
+  if (!Number.isFinite(c) || c <= 0) return 0;
+
+  for (let i = 0; i < breakpoints.length; i++) {
+    const bp = breakpoints[i];
+    if (c <= bp.cHigh) {
+      if (c >= bp.cLow || i === 0) {
+        const slope = (bp.iHigh - bp.iLow) / (bp.cHigh - bp.cLow);
+        return Math.round(slope * (Math.max(c, bp.cLow) - bp.cLow) + bp.iLow);
+      }
+      // c sits in the gap between the previous band's top and this band's bottom
+      const prev = breakpoints[i - 1];
+      const fraction = (c - prev.cHigh) / (bp.cLow - prev.cHigh);
+      return Math.round(prev.iHigh + fraction * (bp.iLow - prev.iHigh));
     }
   }
-  // Exceeding maximum range: extrapolate linearly from highest tier
+
+  // Beyond the top of the table: extrapolate linearly from the highest band, capped at 500.
   const last = breakpoints[breakpoints.length - 1];
-  if (c > last.cHigh) {
-    const extra = ((last.iHigh - last.iLow) / (last.cHigh - last.cLow)) * (c - last.cHigh);
-    return Math.min(500, Math.round(last.iHigh + extra));
-  }
-  return 0;
+  const slope = (last.iHigh - last.iLow) / (last.cHigh - last.cLow);
+  return Math.min(500, Math.round(last.iHigh + slope * (c - last.cHigh)));
 }
 
-export function computeAqi(
-  pollutants: PollutantValues,
-  scale: AQIScaleType = 'US_EPA',
-  apiProvidedAqi?: number
+// ---------------------------------------------------------------------------
+// Presentation: one style per category instead of copy-pasted blocks per scale.
+// (Class names are written out in full so Tailwind can see them.)
+// ---------------------------------------------------------------------------
+
+interface CategoryStyle {
+  color: string;
+  badgeBg: string;
+  badgeBorder: string;
+  badgeText: string;
+}
+
+const STYLES: Record<AQICategory | 'FairEmerald', CategoryStyle> = {
+  Good: { color: '#10B981', badgeBg: 'bg-emerald-950/80', badgeBorder: 'border-emerald-600/50', badgeText: 'text-emerald-400' },
+  Fair: { color: '#84CC16', badgeBg: 'bg-lime-950/80', badgeBorder: 'border-lime-600/50', badgeText: 'text-lime-400' },
+  FairEmerald: { color: '#34D399', badgeBg: 'bg-emerald-950/60', badgeBorder: 'border-emerald-500/40', badgeText: 'text-emerald-300' },
+  Moderate: { color: '#F59E0B', badgeBg: 'bg-amber-950/80', badgeBorder: 'border-amber-600/50', badgeText: 'text-amber-400' },
+  Poor: { color: '#F97316', badgeBg: 'bg-orange-950/80', badgeBorder: 'border-orange-600/50', badgeText: 'text-orange-400' },
+  'Very Poor': { color: '#EF4444', badgeBg: 'bg-red-950/80', badgeBorder: 'border-red-600/50', badgeText: 'text-red-400' },
+  Severe: { color: '#9333EA', badgeBg: 'bg-purple-950/80', badgeBorder: 'border-purple-600/50', badgeText: 'text-purple-400' },
+};
+
+interface CategoryInfo {
+  category: AQICategory;
+  healthSummary: string;
+  style?: keyof typeof STYLES;
+}
+
+function usCategory(aqi: number): CategoryInfo {
+  if (aqi <= 50) return { category: 'Good', healthSummary: 'Air quality is clean and poses minimal risk for everyday outdoor activities.' };
+  if (aqi <= 100) return { category: 'Moderate', healthSummary: 'Acceptable air quality. Unusually sensitive individuals should consider reducing prolonged outdoor exertion.' };
+  // US EPA "Unhealthy for Sensitive Groups"
+  if (aqi <= 150) return { category: 'Poor', healthSummary: 'Members of sensitive groups (children, asthmatics, seniors) may experience health effects. General public less likely affected.' };
+  // US EPA "Unhealthy"
+  if (aqi <= 200) return { category: 'Very Poor', healthSummary: 'Everyone may begin to experience health effects. High-filtration masks advised for outdoor transit.' };
+  // US EPA "Very Unhealthy" and "Hazardous"
+  return { category: 'Severe', healthSummary: 'Emergency health warning. Everyone is more likely to be affected. Keep windows closed and avoid non-essential outdoor travel.' };
+}
+
+function indianCategory(aqi: number): CategoryInfo {
+  if (aqi <= 50) return { category: 'Good', healthSummary: 'Minimal health impact; standard daily outdoor movement encouraged.' };
+  // CPCB "Satisfactory"
+  if (aqi <= 100) return { category: 'Fair', healthSummary: 'Minor breathing discomfort to sensitive people; generally acceptable for the general public.' };
+  if (aqi <= 200) return { category: 'Moderate', healthSummary: 'Breathing discomfort to people with lungs, asthma, and heart conditions.' };
+  if (aqi <= 300) return { category: 'Poor', healthSummary: 'Breathing discomfort to most people on prolonged exposure; avoid morning jogs.' };
+  if (aqi <= 400) return { category: 'Very Poor', healthSummary: 'Respiratory illness on prolonged exposure. Smog Survival protocols recommended.' };
+  return { category: 'Severe', healthSummary: 'Severe health impacts on healthy people; serious impacts on sensitive groups.' };
+}
+
+// European Environment Agency index: level 1 (Good) … 6 (Extremely Poor)
+const EU_LEVELS: Array<{ category: AQICategory; style: keyof typeof STYLES; healthSummary: string }> = [
+  { category: 'Good', style: 'Good', healthSummary: 'Air quality is Good according to European Environment Agency guidelines.' },
+  { category: 'Fair', style: 'FairEmerald', healthSummary: 'Air quality is Fair under European standards; generally acceptable.' },
+  { category: 'Moderate', style: 'Moderate', healthSummary: 'Air quality is Moderate. Highly sensitive individuals should take note.' },
+  { category: 'Poor', style: 'Poor', healthSummary: 'Air quality is Poor under EEA standards. Reduce heavy outdoor exercise.' },
+  { category: 'Very Poor', style: 'Very Poor', healthSummary: 'Air quality is Very Poor. Wear protective masks during outdoor transit.' },
+  { category: 'Severe', style: 'Severe', healthSummary: 'Air quality is Extremely Poor according to European standards.' },
+];
+
+// Upper bound (µg/m³) of EAQI levels 1–5; anything above is level 6.
+const EU_THRESHOLDS: Record<'PM2.5' | 'PM10' | 'NO₂' | 'O₃' | 'SO₂', number[]> = {
+  'PM2.5': [10, 20, 25, 50, 75],
+  PM10: [20, 40, 50, 100, 150],
+  'NO₂': [40, 90, 120, 230, 340],
+  'O₃': [50, 100, 130, 240, 380],
+  'SO₂': [100, 200, 350, 500, 750],
+};
+
+function euLevel(value: number, thresholds: number[]): number {
+  const idx = thresholds.findIndex((limit) => value <= limit);
+  return idx === -1 ? 6 : idx + 1;
+}
+
+const SCALE_DESCRIPTIONS: Record<AQIScaleType, string> = {
+  US_EPA: 'US EPA Air Quality Index (Multi-Pollutant Maximum, 40 CFR Part 58 / 2024 PM2.5 Standards)',
+  INDIAN_NAQI: 'Indian National Air Quality Index (CPCB NAQI 0–500, PM2.5 and PM10 sub-indices)',
+  EUROPEAN_AQI: 'European Environment Agency (EEA) Air Quality Index (1–6 Scale, worst of PM2.5, PM10, NO₂, O₃, SO₂)',
+};
+
+function buildStatus(
+  aqiValue: number,
+  scale: AQIScaleType,
+  primaryPollutant: string,
+  info: CategoryInfo
 ): AQIStatus {
+  const style = STYLES[info.style ?? info.category];
+  return {
+    aqiValue,
+    category: info.category,
+    ...style,
+    scaleUsed: scale,
+    scaleDescription: SCALE_DESCRIPTIONS[scale],
+    primaryPollutant,
+    healthSummary: info.healthSummary,
+  };
+}
+
+interface SubIndex {
+  pollutant: string;
+  index: number;
+}
+
+function governing(subIndices: SubIndex[]): SubIndex {
+  return subIndices.reduce((max, s) => (s.index > max.index ? s : max), subIndices[0]);
+}
+
+export function computeAqi(pollutants: PollutantValues, scale: AQIScaleType = 'US_EPA'): AQIStatus {
   if (scale === 'INDIAN_NAQI') {
-    const subPm25 = interpolateIndex(pollutants.pm2_5, INDIA_CPCB_PM25_BREAKPOINTS);
-    const subPm10 = interpolateIndex(pollutants.pm10, INDIA_CPCB_PM10_BREAKPOINTS);
-    const maxAqi = Math.max(subPm25, subPm10);
-    const primary = subPm25 >= subPm10 ? 'PM2.5' : 'PM10';
-    return formatIndianNaqiStatus(maxAqi, primary);
+    const top = governing([
+      { pollutant: 'PM2.5', index: interpolateIndex(pollutants.pm2_5, INDIA_CPCB_PM25_BREAKPOINTS) },
+      { pollutant: 'PM10', index: interpolateIndex(pollutants.pm10, INDIA_CPCB_PM10_BREAKPOINTS) },
+    ]);
+    return buildStatus(top.index, scale, top.pollutant, indianCategory(top.index));
   }
 
   if (scale === 'EUROPEAN_AQI') {
-    return formatEuropeanAqiStatus(
-      pollutants.pm2_5,
-      pollutants.pm10,
-      pollutants.nitrogen_dioxide,
-      pollutants.ozone
-    );
+    const levels: SubIndex[] = [
+      { pollutant: 'PM2.5', index: euLevel(pollutants.pm2_5, EU_THRESHOLDS['PM2.5']) },
+      { pollutant: 'PM10', index: euLevel(pollutants.pm10, EU_THRESHOLDS.PM10) },
+    ];
+    if (pollutants.nitrogen_dioxide !== undefined) {
+      levels.push({ pollutant: 'NO₂', index: euLevel(pollutants.nitrogen_dioxide, EU_THRESHOLDS['NO₂']) });
+    }
+    if (pollutants.ozone !== undefined) {
+      levels.push({ pollutant: 'O₃', index: euLevel(pollutants.ozone, EU_THRESHOLDS['O₃']) });
+    }
+    if (pollutants.sulphur_dioxide !== undefined) {
+      levels.push({ pollutant: 'SO₂', index: euLevel(pollutants.sulphur_dioxide, EU_THRESHOLDS['SO₂']) });
+    }
+    const top = governing(levels);
+    const info = EU_LEVELS[top.index - 1];
+    return buildStatus(top.index, scale, top.pollutant, info);
   }
 
-  // Multi-pollutant US EPA AQI calculation:
-  // EPA rules dictate AQI is the maximum sub-index among all measured criteria pollutants.
-  const subIndices = [
+  // US EPA: AQI is the maximum sub-index among all *reported* criteria pollutants.
+  const subIndices: SubIndex[] = [
     { pollutant: 'PM2.5', index: interpolateIndex(pollutants.pm2_5, US_EPA_PM25_BREAKPOINTS) },
     { pollutant: 'PM10', index: interpolateIndex(pollutants.pm10, US_EPA_PM10_BREAKPOINTS) },
-    { pollutant: 'NO₂', index: interpolateIndex(pollutants.nitrogen_dioxide, US_EPA_NO2_BREAKPOINTS) },
-    { pollutant: 'Ozone', index: interpolateIndex(pollutants.ozone, US_EPA_O3_BREAKPOINTS) },
   ];
-
-  if (pollutants.carbon_monoxide !== undefined && pollutants.carbon_monoxide > 0) {
-    subIndices.push({
-      pollutant: 'CO',
-      index: interpolateIndex(pollutants.carbon_monoxide, US_EPA_CO_BREAKPOINTS),
-    });
+  if (pollutants.nitrogen_dioxide !== undefined) {
+    subIndices.push({ pollutant: 'NO₂', index: interpolateIndex(pollutants.nitrogen_dioxide, US_EPA_NO2_BREAKPOINTS) });
   }
-
-  if (pollutants.sulphur_dioxide !== undefined && pollutants.sulphur_dioxide > 0) {
-    subIndices.push({
-      pollutant: 'SO₂',
-      index: interpolateIndex(pollutants.sulphur_dioxide, US_EPA_SO2_BREAKPOINTS),
-    });
+  if (pollutants.ozone !== undefined) {
+    subIndices.push({ pollutant: 'Ozone', index: interpolateIndex(pollutants.ozone, US_EPA_O3_BREAKPOINTS) });
   }
-
-  // Find governing pollutant
-  let maxSub = subIndices[0];
-  for (const s of subIndices) {
-    if (s.index > maxSub.index) {
-      maxSub = s;
-    }
+  if (pollutants.carbon_monoxide !== undefined) {
+    subIndices.push({ pollutant: 'CO', index: interpolateIndex(pollutants.carbon_monoxide, US_EPA_CO_BREAKPOINTS) });
   }
-
-  const finalAqi = maxSub.index;
-  return formatUsEpaStatus(finalAqi, maxSub.pollutant);
-}
-
-function formatUsEpaStatus(aqiVal: number, primaryPollutant: string = 'PM2.5'): AQIStatus {
-  let category: AQICategory = 'Good';
-  let color = '#10B981';
-  let badgeBg = 'bg-emerald-950/80';
-  let badgeBorder = 'border-emerald-600/50';
-  let badgeText = 'text-emerald-400';
-  let healthSummary = 'Air quality is considered satisfactory; air pollution poses little or no risk.';
-
-  if (aqiVal <= 50) {
-    category = 'Good';
-    color = '#10B981';
-    badgeBg = 'bg-emerald-950/80';
-    badgeBorder = 'border-emerald-600/50';
-    badgeText = 'text-emerald-400';
-    healthSummary = 'Air quality is clean and poses minimal risk for everyday outdoor activities.';
-  } else if (aqiVal <= 100) {
-    category = 'Moderate';
-    color = '#F59E0B';
-    badgeBg = 'bg-amber-950/80';
-    badgeBorder = 'border-amber-600/50';
-    badgeText = 'text-amber-400';
-    healthSummary = 'Acceptable air quality. Unusually sensitive individuals should consider reducing prolonged outdoor exertion.';
-  } else if (aqiVal <= 150) {
-    category = 'Poor'; // Unhealthy for Sensitive Groups
-    color = '#F97316';
-    badgeBg = 'bg-orange-950/80';
-    badgeBorder = 'border-orange-600/50';
-    badgeText = 'text-orange-400';
-    healthSummary = 'Members of sensitive groups (children, asthmatics, seniors) may experience health effects. General public less likely affected.';
-  } else if (aqiVal <= 200) {
-    category = 'Very Poor'; // Unhealthy
-    color = '#EF4444';
-    badgeBg = 'bg-red-950/80';
-    badgeBorder = 'border-red-600/50';
-    badgeText = 'text-red-400';
-    healthSummary = 'Everyone may begin to experience health effects. High-filtration masks advised for outdoor transit.';
-  } else {
-    category = 'Severe'; // Hazardous
-    color = '#9333EA';
-    badgeBg = 'bg-purple-950/80';
-    badgeBorder = 'border-purple-600/50';
-    badgeText = 'text-purple-400';
-    healthSummary = 'Emergency health warning. Everyone is more likely to be affected. Keep windows closed and avoid non-essential outdoor travel.';
+  if (pollutants.sulphur_dioxide !== undefined) {
+    subIndices.push({ pollutant: 'SO₂', index: interpolateIndex(pollutants.sulphur_dioxide, US_EPA_SO2_BREAKPOINTS) });
   }
-
-  return {
-    aqiValue: aqiVal,
-    category,
-    color,
-    badgeBg,
-    badgeBorder,
-    badgeText,
-    scaleUsed: 'US_EPA',
-    scaleDescription: 'US EPA Air Quality Index (Multi-Pollutant Maximum, 40 CFR Part 58 / 2024 PM2.5 Standards)',
-    primaryPollutant,
-    healthSummary,
-  };
-}
-
-function formatIndianNaqiStatus(aqiVal: number, primaryPollutant: string = 'PM2.5'): AQIStatus {
-  let category: AQICategory = 'Good';
-  let color = '#10B981';
-  let badgeBg = 'bg-emerald-950/80';
-  let badgeBorder = 'border-emerald-600/50';
-  let badgeText = 'text-emerald-400';
-  let healthSummary = 'Minimal health impact; clean conditions.';
-
-  if (aqiVal <= 50) {
-    category = 'Good';
-    color = '#10B981';
-    badgeBg = 'bg-emerald-950/80';
-    badgeBorder = 'border-emerald-600/50';
-    badgeText = 'text-emerald-400';
-    healthSummary = 'Minimal health impact; standard daily outdoor movement encouraged.';
-  } else if (aqiVal <= 100) {
-    category = 'Fair'; // CPCB Satisfactory
-    color = '#84CC16';
-    badgeBg = 'bg-lime-950/80';
-    badgeBorder = 'border-lime-600/50';
-    badgeText = 'text-lime-400';
-    healthSummary = 'Minor breathing discomfort to sensitive people; generally acceptable for the general public.';
-  } else if (aqiVal <= 200) {
-    category = 'Moderate';
-    color = '#F59E0B';
-    badgeBg = 'bg-amber-950/80';
-    badgeBorder = 'border-amber-600/50';
-    badgeText = 'text-amber-400';
-    healthSummary = 'Breathing discomfort to people with lungs, asthma, and heart conditions.';
-  } else if (aqiVal <= 300) {
-    category = 'Poor';
-    color = '#F97316';
-    badgeBg = 'bg-orange-950/80';
-    badgeBorder = 'border-orange-600/50';
-    badgeText = 'text-orange-400';
-    healthSummary = 'Breathing discomfort to most people on prolonged exposure; avoid morning jogs.';
-  } else if (aqiVal <= 400) {
-    category = 'Very Poor';
-    color = '#EF4444';
-    badgeBg = 'bg-red-950/80';
-    badgeBorder = 'border-red-600/50';
-    badgeText = 'text-red-400';
-    healthSummary = 'Respiratory illness on prolonged exposure. Smog Survival protocols recommended.';
-  } else {
-    category = 'Severe';
-    color = '#7E22CE';
-    badgeBg = 'bg-purple-950/80';
-    badgeBorder = 'border-purple-600/50';
-    badgeText = 'text-purple-400';
-    healthSummary = 'Severe health impacts on healthy people; serious impacts on sensitive groups.';
-  }
-
-  return {
-    aqiValue: aqiVal,
-    category,
-    color,
-    badgeBg,
-    badgeBorder,
-    badgeText,
-    scaleUsed: 'INDIAN_NAQI',
-    scaleDescription: 'Indian National Air Quality Index (CPCB NAQI 0–500 Standard)',
-    primaryPollutant,
-    healthSummary,
-  };
-}
-
-function formatEuropeanAqiStatus(
-  pm25: number,
-  pm10: number,
-  no2: number,
-  o3: number
-): AQIStatus {
-  // European Environment Agency Index (1: Good, 2: Fair, 3: Moderate, 4: Poor, 5: Very Poor, 6: Extremely Poor)
-  let aqiVal = 1;
-  let category: AQICategory = 'Good';
-  let color = '#10B981';
-  let badgeBg = 'bg-emerald-950/80';
-  let badgeBorder = 'border-emerald-600/50';
-  let badgeText = 'text-emerald-400';
-  let healthSummary = 'Air quality is Good according to European Environment Agency guidelines.';
-
-  if (pm25 <= 10 && pm10 <= 20) {
-    aqiVal = 1;
-    category = 'Good';
-    color = '#10B981';
-  } else if (pm25 <= 20 && pm10 <= 40) {
-    aqiVal = 2;
-    category = 'Fair';
-    color = '#34D399';
-    badgeBg = 'bg-emerald-950/60';
-    badgeBorder = 'border-emerald-500/40';
-    badgeText = 'text-emerald-300';
-    healthSummary = 'Air quality is Fair under European standards; generally acceptable.';
-  } else if (pm25 <= 25 && pm10 <= 50) {
-    aqiVal = 3;
-    category = 'Moderate';
-    color = '#F59E0B';
-    badgeBg = 'bg-amber-950/80';
-    badgeBorder = 'border-amber-600/50';
-    badgeText = 'text-amber-400';
-    healthSummary = 'Air quality is Moderate. Highly sensitive individuals should take note.';
-  } else if (pm25 <= 50 && pm10 <= 100) {
-    aqiVal = 4;
-    category = 'Poor';
-    color = '#F97316';
-    badgeBg = 'bg-orange-950/80';
-    badgeBorder = 'border-orange-600/50';
-    badgeText = 'text-orange-400';
-    healthSummary = 'Air quality is Poor under EEA standards. Reduce heavy outdoor exercise.';
-  } else if (pm25 <= 75 && pm10 <= 150) {
-    aqiVal = 5;
-    category = 'Very Poor';
-    color = '#EF4444';
-    badgeBg = 'bg-red-950/80';
-    badgeBorder = 'border-red-600/50';
-    badgeText = 'text-red-400';
-    healthSummary = 'Air quality is Very Poor. Wear protective masks during outdoor transit.';
-  } else {
-    aqiVal = 6;
-    category = 'Severe';
-    color = '#9333EA';
-    badgeBg = 'bg-purple-950/80';
-    badgeBorder = 'border-purple-600/50';
-    badgeText = 'text-purple-400';
-    healthSummary = 'Air quality is Extremely Poor according to European standards.';
-  }
-
-  return {
-    aqiValue: aqiVal,
-    category,
-    color,
-    badgeBg,
-    badgeBorder,
-    badgeText,
-    scaleUsed: 'EUROPEAN_AQI',
-    scaleDescription: 'European Environment Agency (EEA) Air Quality Index (1–6 Scale)',
-    primaryPollutant: 'PM2.5',
-    healthSummary,
-  };
+  const top = governing(subIndices);
+  return buildStatus(top.index, scale, top.pollutant, usCategory(top.index));
 }

@@ -1,6 +1,6 @@
 // Clean Air / Lower-Pollution Window Finder
-// Identifies optimal contiguous time windows for outdoor errands and ventilation.
-// Ensures strict chronological consistency and explicit (Next Day) labeling when crossing midnight.
+// Identifies the best contiguous run of hours (lowest average PM2.5) for errands and ventilation.
+// Never invents a window: with no forecast data it returns null and callers must say so.
 
 import { HourlyAirData } from '@/types/airQuality';
 
@@ -14,84 +14,78 @@ export interface CleanAirWindowResult {
   crossesMidnight: boolean;
 }
 
+const QUALITY_LABEL = 'Lower-Pollution Window';
+const BEST_FOR =
+  'Relatively lower-exposure window for brief room airing, necessary errands, and transit.';
+
+function hourOf(label: string): number {
+  return parseInt(label.split(':')[0], 10);
+}
+
 /**
- * Calculates the optimal contiguous lower-pollution window from hourly forecast data.
- * @param hourly Chronological array of hourly air quality predictions
- * @param windowDurationHours Desired window size in hours (default 3 hours)
+ * Finds the contiguous window of `windowDurationHours` with the lowest average PM2.5.
+ *
+ * Side effect (relied on by the UI): sets `isCleanestWindow` on every entry of `hourly`.
+ *
+ * @returns the window, or null when `hourly` is empty.
  */
 export function calculateCleanAirWindow(
   hourly: HourlyAirData[],
   windowDurationHours: number = 3
-): CleanAirWindowResult {
-  if (!hourly || hourly.length === 0) {
-    return {
-      startHour: '13:00',
-      endHour: '16:00',
-      displayRange: '13:00 – 16:00',
-      avgPm25: 45,
-      qualityLabel: 'Lower-Pollution Window',
-      bestFor: 'Relatively lower-exposure window for brief room airing, necessary errands, and transit.',
-      crossesMidnight: false,
-    };
-  }
+): CleanAirWindowResult | null {
+  if (!hourly || hourly.length === 0) return null;
 
-  const duration = Math.min(windowDurationHours, hourly.length);
+  const duration = Math.max(1, Math.min(Math.floor(windowDurationHours), hourly.length));
+
   let bestStartIndex = 0;
   let lowestAvgPm25 = Infinity;
 
-  // Search for the contiguous window of size `duration` with the lowest average PM2.5
-  for (let i = 0; i <= hourly.length - duration; i++) {
-    const slice = hourly.slice(i, i + duration);
-    const sum = slice.reduce((acc, h) => acc + h.pm2_5, 0);
-    const avg = sum / duration;
-
-    if (avg < lowestAvgPm25) {
-      lowestAvgPm25 = avg;
-      bestStartIndex = i;
+  // Sliding sum keeps this O(n) rather than re-slicing for every start index.
+  let runningSum = 0;
+  for (let i = 0; i < hourly.length; i++) {
+    runningSum += hourly[i].pm2_5;
+    if (i >= duration) runningSum -= hourly[i - duration].pm2_5;
+    if (i >= duration - 1) {
+      const avg = runningSum / duration;
+      if (avg < lowestAvgPm25) {
+        lowestAvgPm25 = avg;
+        bestStartIndex = i - duration + 1;
+      }
     }
   }
 
-  // Mark cleanest window flags in the array
   for (let i = 0; i < hourly.length; i++) {
     hourly[i].isCleanestWindow = i >= bestStartIndex && i < bestStartIndex + duration;
   }
 
-  const startEntry = hourly[bestStartIndex];
-  const lastEntryInWindow = hourly[bestStartIndex + duration - 1];
-
-  // Parse start hour
-  const startHourStr = startEntry.hourLabel; // "13:00"
-  const startHourNum = parseInt(startHourStr.split(':')[0], 10);
-
-  // Compute end hour: completion of the last hour in the window
-  // (e.g., if window covers hour 13, 14, 15, it finishes at 16:00)
-  const lastHourNum = parseInt(lastEntryInWindow.hourLabel.split(':')[0], 10);
+  const windowEntries = hourly.slice(bestStartIndex, bestStartIndex + duration);
+  const startHourNum = hourOf(windowEntries[0].hourLabel);
+  const lastHourNum = hourOf(windowEntries[windowEntries.length - 1].hourLabel);
   const endHourNum = (lastHourNum + 1) % 24;
-  const endHourBaseStr = `${endHourNum.toString().padStart(2, '0')}:00`;
 
-  // Determine if window crosses midnight
-  // It crosses midnight if endHourNum < startHourNum or if the dates differ
-  let crossesMidnight = false;
-  if (startEntry.time && lastEntryInWindow.time) {
-    const startDate = new Date(startEntry.time).getUTCDate();
-    const endDate = new Date(lastEntryInWindow.time).getUTCDate();
-    if (startDate !== endDate || endHourNum <= startHourNum) {
-      crossesMidnight = true;
+  // Crossing is detected from the hour labels themselves (independent of how `time` is
+  // formatted): either the hour wraps inside the window, or the window ends at/after
+  // the next midnight (end hour <= start hour).
+  let wrappedInside = false;
+  for (let i = 1; i < windowEntries.length; i++) {
+    if (hourOf(windowEntries[i].hourLabel) < hourOf(windowEntries[i - 1].hourLabel)) {
+      wrappedInside = true;
+      break;
     }
-  } else if (endHourNum <= startHourNum) {
-    crossesMidnight = true;
   }
+  const crossesMidnight = wrappedInside || endHourNum <= startHourNum;
 
-  const endHourStr = crossesMidnight ? `${endHourBaseStr} (Next Day)` : endHourBaseStr;
-  const displayRange = `${startHourStr} – ${endHourStr}`;
+  const startHour = windowEntries[0].hourLabel;
+  const endBase = `${endHourNum.toString().padStart(2, '0')}:00`;
+  const endHour = crossesMidnight ? `${endBase} (Next Day)` : endBase;
 
   return {
-    startHour: startHourStr,
-    endHour: endHourStr,
-    displayRange,
+    startHour,
+    endHour,
+    displayRange: `${startHour} – ${endHour}`,
     avgPm25: Math.round(lowestAvgPm25 * 10) / 10,
-    qualityLabel: 'Lower-Pollution Window',
-    bestFor: 'Relatively lower-exposure window for brief room airing, necessary errands, and transit.',
+    qualityLabel: QUALITY_LABEL,
+    bestFor: BEST_FOR,
     crossesMidnight,
   };
 }

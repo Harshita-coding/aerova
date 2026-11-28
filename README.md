@@ -18,7 +18,7 @@ Urban families facing severe winter smog are typically confronted with passive, 
 
 * **The Cognitive Gap:** Abstract composite numbers fail to inform specific decisions: Can a 5-year-old play outside at 4 PM? Should bedroom windows be opened? What car AC setting minimizes exhaust inhalation?
 * **Action Paralysis & Fatigue:** Chronic winter smog creates helplessness. Families either practice impossible avoidance or complete apathy.
-* **The Indoor Air Mirage:** Staying indoors is assumed to be safe, yet indoor PM2.5 often reaches **60% to 80%** of outdoor levels without active filtration, compounded by cooking emissions, unvented gas, and dust resuspension.
+* **The Indoor Air Mirage:** Staying indoors is assumed to be safe, yet outdoor particles infiltrate through gaps and open windows, so without filtration indoor levels often follow outdoor levels, compounded by cooking emissions and dust resuspension.
 * **Diurnal Inversion Cycles:** Smog is not uniform across 24 hours. Radiation inversions trap toxic particulates in early morning and late evening, while afternoon convective solar warming creates a temporary dispersion valley. Traditional apps do not proactively highlight these windows.
 
 ---
@@ -56,10 +56,10 @@ Urban families facing severe winter smog are typically confronted with passive, 
 * **Styling & Design System:** Tailwind CSS (Deep Forest Night `#0B1512`, Dark Emerald Slate `#11221D`, Card Container `#162C26`, Luminous Emerald `#10B981`, Warm Off-White `#F8FAF8`)
 * **Icons:** Lucide React
 * **Visualizations:** Recharts (responsive area charts & diurnal curves)
-* **AI Engine:** Google Gemini (Gemini 2.5 / 1.5 Flash via server API)
+* **AI Engine:** Google Gemini (Flash model, called from a server-side route)
 * **Atmospheric Data:** Open-Meteo Air Quality API (Copernicus CAMS & Regional Inversion Models)
 * **Client State & Persistence:** Type-Safe LocalStorage Manager
-* **Automated Testing:** Vitest (31 unit & integration tests)
+* **Automated Testing:** Vitest (unit and route-level tests, no network required)
 
 ---
 
@@ -83,9 +83,9 @@ Urban families facing severe winter smog are typically confronted with passive, 
                     ▼                                ▼
 ┌────────────────────────────────────┐  ┌────────────────────────────────┐
 │      ATMOSPHERIC DATA LAYER        │  │        AI ENGINE LAYER         │
-│ • Open-Meteo Air Quality (Forecast)│  │ • Google Gemini 1.5/2.5 Flash  │
+│ • Open-Meteo Air Quality (Forecast)│  │ • Google Gemini (server-side)  │
 │ • Copernicus CAMS Ensemble         │  │ • Grounded System Instruction  │
-│ • Diurnal Fallback Simulator       │  │ • Explicit Unconfigured Notice │
+│ • Opt-in, labelled sample data     │  │ • Explicit Unconfigured Notice │
 └────────────────────────────────────┘  └────────────────────────────────┘
 ```
 
@@ -99,7 +99,12 @@ $$\text{AQI} = \max(I_{\text{PM2.5}}, I_{\text{PM10}}, I_{\text{NO}_2}, I_{\text
 AEROVA evaluates piecewise linear interpolations across all criteria pollutants using 2024 revised PM2.5 breakpoints. Whichever pollutant yields the highest sub-index governs the AQI and is designated as the `primaryPollutant`.
 
 ### Indian CPCB NAQI Methodology
-Evaluates official Central Pollution Control Board (CPCB) 24-hour breakpoints for PM2.5, PM10, $\text{NO}_2$, $\text{SO}_2$, $\text{CO}$, and $\text{O}_3$. Never mislabels or converts thresholds without transparent disclosure.
+Applies the Central Pollution Control Board (CPCB) PM2.5 and PM10 breakpoints (the gaseous sub-indices are not used). Values inside the small gaps between published bands are interpolated continuously. Never mislabels or converts thresholds without transparent disclosure.
+
+### European EAQI
+The index level is the worst level across the reported PM2.5, PM10, $\text{NO}_2$, $\text{O}_3$ and $\text{SO}_2$ values, and the governing pollutant is reported as `primaryPollutant`.
+
+> **Simplification:** the official indices use specific averaging periods (e.g. 24-hour PM). AEROVA applies the same breakpoints to the provider's hourly values, so AQI figures are indicative rather than regulatory. This is also stated in the app.
 
 ### Lower-Pollution Window Algorithm
 Instead of sorting isolated hours, AEROVA evaluates sliding contiguous 3-hour blocks across the chronological forecast to locate the lowest rolling average PM2.5. Windows crossing midnight into the next calendar day explicitly append `(Next Day)` (e.g. `23:00 – 02:00 (Next Day)`).
@@ -109,7 +114,9 @@ Instead of sorting isolated hours, AEROVA evaluates sliding contiguous 3-hour bl
 ## 8. Gemini AI Assistant Integration
 
 * **Server-Side Encapsulation:** All requests route through `/api/copilot`. API keys are never exposed in client bundles.
-* **Grounded Context:** Prompts receive real-time PM2.5, PM10, AQI, calculated window, and household vulnerability tags.
+* **Grounded Context:** Prompts receive the current PM2.5/PM10/NO₂/O₃, AQI and scale, the data source and observation time, the 24-hour hourly PM2.5 forecast, the calculated lower-pollution window and the household vulnerability flags. If the data is simulated sample data, the prompt says so and the model is told not to present it as live.
+* **Hardened Request Handling:** the route validates and rebuilds the request (types, ranges, enums, lengths), drops unknown fields, strips control characters from text interpolated into the prompt, normalises conversation history (user-first, alternating, bounded), rate limits per client, rejects cross-origin browser requests and caps the body size. Upstream error text is never forwarded to the browser.
+* **Complete Responses:** if Gemini stops because it reached the output limit, the response is flagged `truncated` and the UI tells the user the answer may be incomplete.
 * **Honest Diagnostics:** If `GEMINI_API_KEY` is unconfigured, the assistant displays a clear setup message explaining how to add credentials in `.env.local`. It never simulates fake AI responses.
 
 ---
@@ -120,11 +127,10 @@ Create a `.env.local` file in the project root:
 
 ```bash
 # Optional: Google Gemini API Key for AirCopilot
-# If left empty, AEROVA automatically operates with its deterministic rule-based grounding engine.
+# If empty, the assistant shows an "unconfigured" notice (it does not substitute canned answers).
+# Server-side only: never prefix with NEXT_PUBLIC_.
 GEMINI_API_KEY=your_gemini_api_key_here
 
-# Node Environment
-NODE_ENV=development
 ```
 
 ---
@@ -140,12 +146,14 @@ npm install
 ```bash
 npm test
 ```
-*Executes all 31 Vitest unit and integration tests (100% pass rate).*
+*Runs the full Vitest suite. Tests use fixed clocks and mocked `fetch`, so they are deterministic across timezones and need no network or API key.*
 
 ### Step 3: Type Checking & Production Build
 ```bash
-npx tsc --noEmit
+npm run typecheck   # tsc --noEmit (also flags unused locals/parameters)
+npm run lint        # ESLint (next/core-web-vitals), zero warnings allowed
 npm run build
+# or everything except the build: npm run validate
 ```
 
 ### Step 4: Start Development Server
@@ -160,7 +168,13 @@ Open **[http://localhost:3000](http://localhost:3000)** in your browser.
 
 1. **Non-Medical Boundary:** AEROVA provides environmental exposure minimization guidance. It does not provide clinical diagnoses or pharmacological prescriptions.
 2. **Relative Inhaled Dose Assumption:** The What-If Simulator calculates relative particulate exposure based on minute ventilation rates and mask filtration factors. It is a comparative decision tool, not a biological clinical dose.
-3. **Zero-Tracking Privacy Guarantee:** Personal household profiles, vulnerabilities, and mission streaks remain strictly on the user's local device (`localStorage`). Exact GPS coordinates are never stored on external servers.
+3. **Privacy:** Household profiles, missions and preferences are stored only in the browser (`localStorage`); there are no accounts and no database. Two things do leave the device: (a) the selected city's coordinates, rounded to ~1 km, go to Open-Meteo through the server, and (b) when you use Ask AEROVA, your question, the readings shown and the household health flags go to Google Gemini. Member names and saved locations are not sent.
+4. **Data Integrity:** Live data comes only from Open-Meteo (Copernicus CAMS model output, not a station at your address). Missing readings are shown as "Not reported", never as zero. If the provider is unreachable the app shows an error with *Retry*; it does not silently substitute simulated numbers. Simulated sample data exists only as an explicit opt-in and is labelled everywhere it appears (banner, navbar, assistant prompt).
+5. **Thresholds are guidance, not standards:** the PM2.5 levels at which AEROVA escalates advice (`src/lib/engine/thresholds.ts`) are product heuristics, lower for households with children, older adults or heart/lung sensitivity. The WHO 24-hour guideline (15 µg/m³) is shown as the reference.
+6. **Rate limiting is best-effort:** counters live in memory per serverless instance. For hard limits, add a shared store (e.g. Upstash/Redis) or Vercel's firewall rules.
+
+### Security headers
+`next.config.mjs` sets `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy` and a CSP limited to `frame-ancestors`, `base-uri`, `form-action` and `object-src`. A `script-src` policy would need per-request nonces with Next.js and is a possible follow-up.
 
 ---
 

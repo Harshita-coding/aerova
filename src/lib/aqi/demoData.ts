@@ -1,169 +1,88 @@
-// Realistic Diurnal Urban Winter Smog Simulation (Clearly Identified Demo Fallback)
-// Models real physical atmospheric dynamics:
-// 1. Morning Radiation Inversion (05:00 - 09:00): Trapped ground pollution, peak PM2.5
-// 2. Solar Convective Mixing (12:00 - 15:30): Thermal lift dispersion, lower-pollution outdoor window
-// 3. Evening Vehicular & Biomass Peak (18:30 - 22:00): Stagnant winds, secondary peak
+// Sample (simulated) air-quality data.
+//
+// This is NOT a measurement. It exists only so the app can be explored when the live provider
+// is unreachable, and it is always flagged `isDemoFallback: true` so the UI, the recommendation
+// text and the AI assistant can say so. It is never used automatically: the user must opt in.
+//
+// The model is a simple winter-city diurnal curve:
+//   05–09h  morning build-up     13–16h  afternoon dispersion     19–22h  evening peak
+//
+// The synthetic series is passed through the same parser as live Open-Meteo responses so the
+// payload shape and all derived values (AQI, windows, units) are produced by the same code.
 
-import { AirQualityPayload, HourlyAirData, DailyForecast, AQIScaleType } from '@/types/airQuality';
-import { computeAqi } from './scales';
-import { calculateCleanAirWindow } from './windowFinder';
+import { AirQualityPayload, AQIScaleType } from '@/types/airQuality';
+import { parseOpenMeteoResponse } from './openMeteo';
+
+export const SAMPLE_DATA_PROVIDER = 'AEROVA sample data (simulated, not real measurements)';
+
+function diurnalFactor(hour: number): number {
+  if (hour >= 5 && hour <= 9) return 1.35 + 0.1 * Math.sin(((hour - 5) / 4) * Math.PI);
+  if (hour >= 13 && hour <= 16) return 0.55 + 0.05 * Math.sin(((hour - 13) / 3) * Math.PI);
+  if (hour >= 19 && hour <= 22) return 1.25 + 0.08 * Math.cos(((hour - 19) / 3) * Math.PI);
+  if (hour >= 0 && hour <= 4) return 1.05;
+  return 0.85;
+}
+
+const pad = (n: number): string => String(n).padStart(2, '0');
 
 export function generateRealisticDemoData(
-  locationName: string = 'Connaught Place, New Delhi',
-  latitude: number = 28.6304,
-  longitude: number = 77.2177,
+  locationName: string = 'Sample location',
+  latitude: number = 0,
+  longitude: number = 0,
   scale: AQIScaleType = 'US_EPA',
-  baseSeverity: 'high_smog' | 'moderate' = 'high_smog'
+  baseSeverity: 'high_smog' | 'moderate' = 'high_smog',
+  now: Date = new Date()
 ): AirQualityPayload {
-  const now = new Date();
-  const currentHour = now.getHours();
-
-  // Baseline pollutant levels for urban winter scenario
   const basePm25 = baseSeverity === 'high_smog' ? 185 : 75;
   const basePm10 = baseSeverity === 'high_smog' ? 290 : 120;
-  const baseNo2 = 65;
-  const baseO3 = 35;
-  const baseCo = 1850;
-  const baseSo2 = 18;
 
-  const hourly: HourlyAirData[] = [];
-  const hoursCount = 24;
+  const time: string[] = [];
+  const pm2_5: number[] = [];
+  const pm10: number[] = [];
+  const nitrogen_dioxide: number[] = [];
+  const ozone: number[] = [];
+  const carbon_monoxide: number[] = [];
+  const sulphur_dioxide: number[] = [];
 
-  for (let i = 0; i < hoursCount; i++) {
-    const hour = (currentHour + i) % 24;
-    const hourDate = new Date(now.getTime() + i * 3600 * 1000);
-    const hourLabel = `${hour.toString().padStart(2, '0')}:00`;
-
-    // Diurnal multiplier curve based on atmospheric stability
-    let diurnalFactor = 1.0;
-    if (hour >= 5 && hour <= 9) {
-      diurnalFactor = 1.35 + 0.1 * Math.sin(((hour - 5) / 4) * Math.PI);
-    } else if (hour >= 13 && hour <= 16) {
-      diurnalFactor = 0.55 + 0.05 * Math.sin(((hour - 13) / 3) * Math.PI);
-    } else if (hour >= 19 && hour <= 22) {
-      diurnalFactor = 1.25 + 0.08 * Math.cos(((hour - 19) / 3) * Math.PI);
-    } else if (hour >= 0 && hour <= 4) {
-      diurnalFactor = 1.05;
-    } else {
-      diurnalFactor = 0.85;
-    }
-
-    const microVar = 1.0 + 0.04 * Math.sin(i * 1.7);
-    const pm25Val = Math.round(basePm25 * diurnalFactor * microVar);
-    const pm10Val = Math.round(basePm10 * diurnalFactor * microVar);
-    const no2Val = Math.round(baseNo2 * (hour >= 8 && hour <= 11 ? 1.4 : 0.85));
-    const o3Val = Math.round(baseO3 * (hour >= 12 && hour <= 16 ? 1.6 : 0.6));
-
-    const computed = computeAqi(
-      {
-        pm2_5: pm25Val,
-        pm10: pm10Val,
-        nitrogen_dioxide: no2Val,
-        ozone: o3Val,
-        carbon_monoxide: baseCo,
-        sulphur_dioxide: baseSo2,
-      },
-      scale
-    );
-
-    hourly.push({
-      time: hourDate.toISOString(),
-      hourLabel,
-      pm2_5: pm25Val,
-      pm10: pm10Val,
-      nitrogen_dioxide: no2Val,
-      ozone: o3Val,
-      computedAqi: computed.aqiValue,
-      category: computed.category,
-    });
+  // 72 hours of local wall-clock timestamps starting at local midnight today.
+  for (let i = 0; i < 72; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate(), i);
+    const hour = d.getHours();
+    const factor = diurnalFactor(hour) * (1 + 0.04 * Math.sin(i * 1.7));
+    time.push(`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(hour)}:00`);
+    pm2_5.push(Math.round(basePm25 * factor));
+    pm10.push(Math.round(basePm10 * factor));
+    nitrogen_dioxide.push(Math.round(65 * (hour >= 8 && hour <= 11 ? 1.4 : 0.85)));
+    ozone.push(Math.round(35 * (hour >= 12 && hour <= 16 ? 1.6 : 0.6)));
+    carbon_monoxide.push(1850);
+    sulphur_dioxide.push(18);
   }
 
-  // Calculate clean air window with contiguous search & midnight verification
-  const windowResult = calculateCleanAirWindow(hourly, 3);
-
-  const currentHourly = hourly[0];
-  const currentPollutants = {
-    pm2_5: currentHourly.pm2_5,
-    pm10: currentHourly.pm10,
-    nitrogen_dioxide: currentHourly.nitrogen_dioxide,
-    ozone: currentHourly.ozone,
-    carbon_monoxide: baseCo,
-    sulphur_dioxide: baseSo2,
-  };
-  const currentAqi = computeAqi(currentPollutants, scale);
-
-  const dailyForecast: DailyForecast[] = [
+  const payload = parseOpenMeteoResponse(
     {
-      date: now.toISOString().split('T')[0],
-      dayName: 'Today',
-      maxAqi: Math.max(...hourly.slice(0, 12).map((h) => h.computedAqi)),
-      minAqi: Math.min(...hourly.slice(0, 12).map((h) => h.computedAqi)),
-      avgPm25: Math.round(hourly.slice(0, 12).reduce((a, b) => a + b.pm2_5, 0) / 12),
-      dominantCategory: currentAqi.category,
-      recommendationSnippet: `Stagnant morning inversion. Lower-pollution window expected around ${windowResult.startHour} – ${windowResult.endHour}.`,
+      utc_offset_seconds: -now.getTimezoneOffset() * 60,
+      hourly: { time, pm2_5, pm10, nitrogen_dioxide, ozone, carbon_monoxide, sulphur_dioxide },
     },
-    {
-      date: new Date(now.getTime() + 86400000).toISOString().split('T')[0],
-      dayName: 'Tomorrow',
-      maxAqi: Math.round(currentAqi.aqiValue * 0.92),
-      minAqi: Math.round(currentAqi.aqiValue * 0.58),
-      avgPm25: Math.round(currentPollutants.pm2_5 * 0.88),
-      dominantCategory: currentAqi.category,
-      recommendationSnippet: 'Slight wind increase expected in afternoon. Smog levels remain elevated in morning.',
-    },
-    {
-      date: new Date(now.getTime() + 172800000).toISOString().split('T')[0],
-      dayName: 'Day After',
-      maxAqi: Math.round(currentAqi.aqiValue * 0.85),
-      minAqi: Math.round(currentAqi.aqiValue * 0.52),
-      avgPm25: Math.round(currentPollutants.pm2_5 * 0.8),
-      dominantCategory: 'Poor',
-      recommendationSnippet: 'Moderate dispersion wave possible with westerly breeze.',
-    },
-  ];
+    locationName,
+    latitude,
+    longitude,
+    scale,
+    now
+  );
 
   return {
-    location: {
-      name: locationName,
-      country: 'India',
-      latitude,
-      longitude,
-    },
-    timestamp: now.toISOString(),
+    ...payload,
     dataSource: {
-      provider: 'AEROVA Urban Atmospheric Model',
-      model: 'Diurnal Inversion Physics Simulation (Fallback/Demo)',
+      ...payload.dataSource,
+      provider: SAMPLE_DATA_PROVIDER,
+      model: 'Diurnal winter-smog simulation',
       isDemoFallback: true,
-      attributionUrl: 'https://open-meteo.com/en/docs/air-quality-api',
-      retrievedAt: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      observedAt: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      pollutantUnits: {
-        pm2_5: 'µg/m³',
-        pm10: 'µg/m³',
-        nitrogen_dioxide: 'µg/m³',
-        ozone: 'µg/m³',
-        carbon_monoxide: 'µg/m³',
-        sulphur_dioxide: 'µg/m³',
-      },
+      observedAt: undefined,
+      timezone: undefined,
     },
-    current: {
-      pollutants: currentPollutants,
-      aqi: currentAqi,
-      temperature: 19.5,
-      relativeHumidity: 68,
-      windSpeed: 4.2,
-    },
-    hourly,
-    dailyForecast,
-    cleanAirWindows: [
-      {
-        startHour: windowResult.startHour,
-        endHour: windowResult.endHour,
-        avgPm25: windowResult.avgPm25,
-        qualityLabel: windowResult.qualityLabel,
-        bestFor: windowResult.bestFor,
-        crossesMidnight: windowResult.crossesMidnight,
-      },
-    ],
+    dailyForecast: payload.dailyForecast.map((d) => ({
+      ...d,
+      recommendationSnippet: 'Simulated sample data. Not a forecast for this location.',
+    })),
   };
 }

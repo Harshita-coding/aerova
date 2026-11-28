@@ -1,76 +1,77 @@
 // What-If Exposure Simulator Engine
-// Calculates relative outdoor particulate exposure differences based on hourly pollution data.
-// TRANSPARENT SCIENTIFIC ASSUMPTIONS:
-// 1. Minute ventilation (breathing rate) scales with activity intensity:
-//    - Light (Walking, groceries): 12 L/min
-//    - Moderate (Brisk walk, cycling): 25 L/min (2.08x baseline)
-//    - Strenuous (Running, football): 55 L/min (4.58x baseline)
-// 2. N95 filtration efficiency provides ~90% effective practical reduction accounting for realistic minor seal leakage.
-// 3. Output is a comparative exposure score, NOT an inhaled clinical dose or medical diagnostic.
+// Compares *relative* outdoor particulate exposure between two time slots using the hourly
+// PM2.5 forecast.
+//
+// Transparent, simplified assumptions (also returned to the UI):
+//  1. Breathing rate is scaled by intensity: light 1.0x, moderate 2.0x, strenuous 4.2x relative
+//     to light activity. These are rounded, illustrative multipliers, not measured values.
+//  2. Exposure scales linearly with duration (normalised to 30 minutes).
+//  3. An N95/FFP2 respirator is modelled as removing 90 % of inhaled particles (allowing for
+//     imperfect fit). The mask is applied to the *alternative* plan only, so the comparison reads
+//     "original plan, unmasked" vs "alternative plan, with your selected protection".
+//  4. The output is a relative score for comparing plans. It is not an inhaled dose and not
+//     medical advice.
+//
+// If the forecast does not contain one of the requested hours, no result is produced:
+// the simulator never substitutes made-up PM2.5 values.
 
 import { HourlyAirData } from '@/types/airQuality';
 import { WhatIfComparisonResult, WhatIfScenario } from '@/types/recommendations';
 
+export const INTENSITY_MULTIPLIER: Record<WhatIfScenario['intensity'], number> = {
+  light: 1.0,
+  moderate: 2.0,
+  strenuous: 4.2,
+};
+
+export const N95_PASS_THROUGH = 0.1;
+
+export const SIMULATOR_DISCLAIMER =
+  'This simulator models relative particulate exposure differences to help optimize daily routines. It does not calculate precise internal lung deposited dose or replace medical consultation.';
+
+/** The first forecast entry whose clock hour matches (the series covers 24 consecutive hours). */
+export function findForecastHour(hourly: HourlyAirData[], hour: number): HourlyAirData | undefined {
+  return hourly.find((h) => parseInt(h.hourLabel.split(':')[0], 10) === hour);
+}
+
 export function simulateExposureComparison(
   scenario: WhatIfScenario,
   hourlyData: HourlyAirData[]
-): WhatIfComparisonResult {
-  // Find hourly pollution for planned and alternative hours
-  const plannedHourData = hourlyData.find(
-    (h) => parseInt(h.hourLabel.split(':')[0], 10) === scenario.plannedHour
-  ) || hourlyData[0] || { pm2_5: 120 };
+): WhatIfComparisonResult | null {
+  const planned = findForecastHour(hourlyData, scenario.plannedHour);
+  const alternative = findForecastHour(hourlyData, scenario.alternativeHour);
+  if (!planned || !alternative) return null;
 
-  const alternativeHourData = hourlyData.find(
-    (h) => parseInt(h.hourLabel.split(':')[0], 10) === scenario.alternativeHour
-  ) || hourlyData[Math.min(hourlyData.length - 1, 6)] || { pm2_5: 65 };
-
-  const plannedPm25 = plannedHourData.pm2_5;
-  const alternativePm25 = alternativeHourData.pm2_5;
-
-  // Ventilation intensity multiplier
-  let intensityMultiplier = 1.0;
-  if (scenario.intensity === 'moderate') {
-    intensityMultiplier = 2.0;
-  } else if (scenario.intensity === 'strenuous') {
-    intensityMultiplier = 4.2;
-  }
-
-  // Duration factor (normalized to 30 mins)
+  const intensityMultiplier = INTENSITY_MULTIPLIER[scenario.intensity];
   const durationFactor = scenario.durationMinutes / 30;
+  const maskMultiplier = scenario.withN95Mask ? N95_PASS_THROUGH : 1;
 
-  // Mask filtration multiplier (N95 filters ~90% of sub-micron particles with realistic seal)
-  const maskMultiplier = scenario.withN95Mask ? 0.10 : 1.0;
+  const plannedScore = Math.round(planned.pm2_5 * intensityMultiplier * durationFactor);
+  const alternativeScore = Math.round(alternative.pm2_5 * intensityMultiplier * durationFactor * maskMultiplier);
 
-  // Compute Relative Exposure Scores (arbitrary baseline units for clear comparison)
-  const plannedScore = Math.round(plannedPm25 * intensityMultiplier * durationFactor * 1.0);
-  const alternativeScore = Math.round(alternativePm25 * intensityMultiplier * durationFactor * maskMultiplier);
-
-  // Compute percentage reduction
-  const reduction = plannedScore > 0 
-    ? Math.max(0, Math.min(99, Math.round(((plannedScore - alternativeScore) / plannedScore) * 100)))
-    : 0;
+  const change =
+    plannedScore > 0 ? Math.round(((alternativeScore - plannedScore) / plannedScore) * 100) : 0;
+  const reduction = Math.max(0, Math.min(99, -change));
 
   const assumptions = [
-    `Breathing volume scaled for ${scenario.intensity} intensity (${intensityMultiplier}x baseline rest).`,
+    `Breathing volume scaled for ${scenario.intensity} intensity (${intensityMultiplier}x light activity; simplified illustrative multiplier).`,
     `Exposure scaled for ${scenario.durationMinutes} minutes duration.`,
-    scenario.withN95Mask 
-      ? 'N95 respirator modeled with 90% real-world filtration efficiency (including standard facial seal factor).'
-      : 'Unmasked respiration (100% ambient particle inhalation).',
-    `Hourly PM2.5 at ${scenario.plannedHour}:00 (${plannedPm25} µg/m³) vs ${scenario.alternativeHour}:00 (${alternativePm25} µg/m³).`,
+    scenario.withN95Mask
+      ? 'An N95/FFP2 respirator is modelled as removing 90 % of particles and is applied to the alternative plan only.'
+      : 'No respirator modelled: all ambient particles are assumed inhaled in both plans.',
+    `Forecast PM2.5 at ${planned.hourLabel} (${planned.pm2_5} µg/m³) vs ${alternative.hourLabel} (${alternative.pm2_5} µg/m³).`,
   ];
-
-  const disclaimer = 
-    'This simulator models relative particulate exposure differences to help optimize daily routines. It does not calculate precise internal lung deposited dose or replace medical consultation.';
 
   return {
     plannedHour: scenario.plannedHour,
     alternativeHour: scenario.alternativeHour,
-    plannedPm25,
-    alternativePm25,
+    plannedPm25: planned.pm2_5,
+    alternativePm25: alternative.pm2_5,
     plannedRelativeScore: plannedScore,
     alternativeRelativeScore: alternativeScore,
     reductionPercentage: reduction,
+    changePercentage: change,
     assumptions,
-    disclaimer,
+    disclaimer: SIMULATOR_DISCLAIMER,
   };
 }

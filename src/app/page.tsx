@@ -1,202 +1,157 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
+import { Wind, RefreshCw, AlertTriangle, FlaskConical } from 'lucide-react';
 import { Navbar } from '@/components/layout/Navbar';
 import { OnboardingModal } from '@/components/layout/OnboardingModal';
 import { Dashboard } from '@/components/dashboard/Dashboard';
-import { AirQualityExplorer } from '@/components/air-quality/AirQualityExplorer';
-import { DailyPlanner } from '@/components/planner/DailyPlanner';
-import { SmogSurvivalMode } from '@/components/smog/SmogSurvivalMode';
-import { IndoorGuardian } from '@/components/indoor/IndoorGuardian';
-import { AirCopilot } from '@/components/assistant/AirCopilot';
-import { WhatIfSimulator } from '@/components/simulator/WhatIfSimulator';
-import { CleanAirMissions } from '@/components/missions/CleanAirMissions';
 import { HouseholdProfileModal } from '@/components/profile/HouseholdProfileModal';
 import { SettingsModal } from '@/components/profile/SettingsModal';
+import { SampleDataBanner } from '@/components/ui/SampleDataBanner';
+import { useAirData } from '@/hooks/useAirData';
 
-import { AirQualityPayload, AQIScaleType } from '@/types/airQuality';
+import { AQIScaleType } from '@/types/airQuality';
 import { HouseholdProfile, SavedLocation } from '@/types/household';
 import { CleanAirMission } from '@/types/recommendations';
-import { 
-  getStoredHouseholdProfile, 
-  saveStoredHouseholdProfile, 
-  getStoredMissions, 
-  getCompletedActionIds, 
-  toggleCompletedActionId, 
+import {
+  clearAerovaStorage,
+  DEFAULT_MISSIONS,
+  getCompletedActionIds,
+  getStoredHouseholdProfile,
+  getStoredMissions,
   getStoredStreak,
-  saveStoredStreak,
   INITIAL_HOUSEHOLD_PROFILE,
-  DEFAULT_MISSIONS
+  saveStoredHouseholdProfile,
+  StreakData,
+  toggleCompletedActionId,
 } from '@/lib/storage/localStorage';
-import { generateRealisticDemoData } from '@/lib/aqi/demoData';
+import { EMPTY_STREAK } from '@/lib/engine/missions';
+import { getShieldThreshold } from '@/lib/engine/thresholds';
 
-import { 
-  Wind, 
-  Sparkles, 
-  ShieldAlert, 
-  CheckCircle2, 
-  RefreshCw, 
-  AlertTriangle,
-  ArrowRight,
-  Info
-} from 'lucide-react';
+// Only the dashboard is needed on first paint. Every other tab (including the charting library
+// used by the Explorer) is downloaded the first time it is opened.
+const TabLoading = () => (
+  <div role="status" className="p-10 text-center text-xs text-aerova-muted aerova-card">
+    <RefreshCw className="w-5 h-5 text-emerald-400 animate-spin mx-auto mb-2" aria-hidden="true" />
+    Loading…
+  </div>
+);
+
+const AirQualityExplorer = dynamic(() => import('@/components/air-quality/AirQualityExplorer').then((m) => m.AirQualityExplorer), { loading: TabLoading });
+const DailyPlanner = dynamic(() => import('@/components/planner/DailyPlanner').then((m) => m.DailyPlanner), { loading: TabLoading });
+const SmogSurvivalMode = dynamic(() => import('@/components/smog/SmogSurvivalMode').then((m) => m.SmogSurvivalMode), { loading: TabLoading });
+const IndoorGuardian = dynamic(() => import('@/components/indoor/IndoorGuardian').then((m) => m.IndoorGuardian), { loading: TabLoading });
+const WhatIfSimulator = dynamic(() => import('@/components/simulator/WhatIfSimulator').then((m) => m.WhatIfSimulator), { loading: TabLoading });
+const CleanAirMissions = dynamic(() => import('@/components/missions/CleanAirMissions').then((m) => m.CleanAirMissions), { loading: TabLoading });
+const AirCopilot = dynamic(() => import('@/components/assistant/AirCopilot').then((m) => m.AirCopilot), { loading: TabLoading });
 
 export default function AerovaApp() {
-  // Local state
   const [profile, setProfile] = useState<HouseholdProfile>(INITIAL_HOUSEHOLD_PROFILE);
   const [missions, setMissions] = useState<CleanAirMission[]>(DEFAULT_MISSIONS);
   const [completedActionIds, setCompletedActionIds] = useState<string[]>([]);
-  const [streakData, setStreakData] = useState({ currentStreak: 3, lastActiveDate: '', totalXp: 145 });
+  const [streakData, setStreakData] = useState<StreakData>(EMPTY_STREAK);
+  const [hydrated, setHydrated] = useState(false);
 
   const [activeTab, setActiveTab] = useState<string>('dashboard');
-  const [airData, setAirData] = useState<AirQualityPayload | null>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [isOnboardingOpen, setIsOnboardingOpen] = useState(false);
+  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+  const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
+  const [isSmogSurvivalManual, setIsSmogSurvivalManual] = useState(false);
+  const [showWelcomeHero, setShowWelcomeHero] = useState(true);
+  const mainRef = useRef<HTMLElement>(null);
 
-  // Modals & Overrides
-  const [isOnboardingOpen, setIsOnboardingOpen] = useState<boolean>(false);
-  const [isProfileModalOpen, setIsProfileModalOpen] = useState<boolean>(false);
-  const [isSettingsModalOpen, setIsSettingsModalOpen] = useState<boolean>(false);
-  const [isSmogSurvivalManual, setIsSmogSurvivalManual] = useState<boolean>(false);
-  const [showWelcomeHero, setShowWelcomeHero] = useState<boolean>(true);
-
-  // Initial client hydration from localStorage
+  // Hydrate from localStorage once on the client. Air data is fetched only after this, so a
+  // returning user's saved location is requested once instead of default-then-saved.
   useEffect(() => {
     const loadedProfile = getStoredHouseholdProfile();
-    const loadedMissions = getStoredMissions();
-    const loadedActions = getCompletedActionIds();
-    const loadedStreak = getStoredStreak();
-
     setProfile(loadedProfile);
-    setMissions(loadedMissions);
-    setCompletedActionIds(loadedActions);
-    setStreakData(loadedStreak);
-
-    if (!loadedProfile.hasCompletedOnboarding) {
-      setIsOnboardingOpen(true);
-    }
+    setMissions(getStoredMissions());
+    setCompletedActionIds(getCompletedActionIds());
+    setStreakData(getStoredStreak());
+    if (!loadedProfile.hasCompletedOnboarding) setIsOnboardingOpen(true);
+    setHydrated(true);
   }, []);
 
-  // Fetch air quality data when active location or scale changes
-  const loadAirData = async (loc?: SavedLocation, scale?: AQIScaleType) => {
-    const targetLoc = loc || profile.activeLocation;
-    const targetScale = scale || profile.preferences.aqiScalePreference;
-    setIsLoading(true);
-    setLoadError(null);
+  const { airData, isLoading, error, isSample, reload, enableSampleMode, disableSampleMode } = useAirData(
+    profile.activeLocation,
+    profile.preferences.aqiScalePreference,
+    hydrated
+  );
 
-    try {
-      const res = await fetch(
-        `/api/air-quality?lat=${targetLoc.latitude}&lon=${targetLoc.longitude}&name=${encodeURIComponent(targetLoc.name)}&scale=${targetScale}`
-      );
+  const goToTab = useCallback((tab: string) => {
+    setActiveTab(tab);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    mainRef.current?.focus({ preventScroll: true });
+  }, []);
 
-      if (!res.ok) {
-        throw new Error(`HTTP Error ${res.status}`);
-      }
+  const handleToggleAction = useCallback((actionId: string) => {
+    setCompletedActionIds(toggleCompletedActionId(actionId));
+  }, []);
 
-      const data: AirQualityPayload = await res.json();
-      setAirData(data);
-    } catch (err: any) {
-      console.warn('Live API fetch encountered an issue. Using verified diurnal simulation demo data:', err);
-      // Fallback cleanly to diurnal simulation demo dataset
-      const fallback = generateRealisticDemoData(
-        targetLoc.name,
-        targetLoc.latitude,
-        targetLoc.longitude,
-        targetScale
-      );
-      setAirData(fallback);
-      setLoadError('Using demonstration dataset due to temporary upstream connectivity.');
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    loadAirData(profile.activeLocation, profile.preferences.aqiScalePreference);
-  }, [profile.activeLocation, profile.preferences.aqiScalePreference]);
-
-  // Handler functions
-  const handleToggleAction = (actionId: string) => {
-    const updated = toggleCompletedActionId(actionId);
-    setCompletedActionIds(updated);
-  };
-
-  const handleSelectLocation = (loc: SavedLocation) => {
-    const updated = {
-      ...profile,
-      activeLocation: loc,
-    };
+  const persistProfile = useCallback((updated: HouseholdProfile) => {
     setProfile(updated);
     saveStoredHouseholdProfile(updated);
-  };
+  }, []);
 
-  const handleSaveProfile = (updated: HouseholdProfile) => {
-    setProfile(updated);
-    saveStoredHouseholdProfile(updated);
-  };
+  const handleSelectLocation = useCallback(
+    (loc: SavedLocation) => persistProfile({ ...profile, activeLocation: loc }),
+    [persistProfile, profile]
+  );
 
-  const handleUpdateScale = (scale: AQIScaleType) => {
-    const updated = {
-      ...profile,
-      preferences: {
-        ...profile.preferences,
-        aqiScalePreference: scale,
-      },
-    };
-    setProfile(updated);
-    saveStoredHouseholdProfile(updated);
-  };
+  const handleUpdateScale = useCallback(
+    (scale: AQIScaleType) => persistProfile({ ...profile, preferences: { ...profile.preferences, aqiScalePreference: scale } }),
+    [persistProfile, profile]
+  );
 
-  const handleResetAllData = () => {
-    localStorage.clear();
+  const handleResetAllData = useCallback(() => {
+    clearAerovaStorage();
     setProfile(INITIAL_HOUSEHOLD_PROFILE);
     setMissions(DEFAULT_MISSIONS);
     setCompletedActionIds([]);
-    setStreakData({ currentStreak: 1, lastActiveDate: '', totalXp: 0 });
+    setStreakData(EMPTY_STREAK);
     setIsOnboardingOpen(true);
-  };
+  }, []);
 
-  // Determine if Smog Survival is auto-active
-  const isSmogSurvivalAuto = (airData?.current.pollutants.pm2_5 || 0) >= 120;
+  const isSmogSurvivalAuto = airData ? airData.current.pollutants.pm2_5 >= getShieldThreshold(profile) : false;
   const isSmogSurvivalActive = isSmogSurvivalAuto || isSmogSurvivalManual;
 
   return (
     <div className="min-h-screen flex flex-col bg-aerova-bg text-aerova-cream font-sans">
-      {/* Top Sticky Navbar */}
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[60] focus:px-4 focus:py-2 focus:rounded-lg focus:bg-emerald-700 focus:text-white"
+      >
+        Skip to main content
+      </a>
+
       <Navbar
         airData={airData}
         profile={profile}
         activeTab={activeTab}
-        onTabChange={(tab) => {
-          setActiveTab(tab);
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }}
+        onTabChange={goToTab}
         onOpenProfile={() => setIsProfileModalOpen(true)}
         onOpenSettings={() => setIsSettingsModalOpen(true)}
         onSelectLocation={handleSelectLocation}
         isSmogSurvivalActive={isSmogSurvivalActive}
         onToggleSmogSurvival={() => {
-          setIsSmogSurvivalManual(!isSmogSurvivalManual);
-          setActiveTab('smog-survival');
+          setIsSmogSurvivalManual((v) => !v);
+          goToTab('smog-survival');
         }}
       />
 
-      {/* Main App Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
-        {/* Welcome Landing Experience (Dismissible Banner) */}
+      <main id="main-content" ref={mainRef} tabIndex={-1} className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6 focus:outline-none">
         {showWelcomeHero && (
-          <div className="relative p-6 rounded-2xl bg-gradient-to-r from-emerald-950/70 via-aerova-surface to-teal-950/60 border border-emerald-600/30 shadow-glow-emerald overflow-hidden">
+          <section aria-label="Welcome" className="relative p-6 rounded-2xl bg-gradient-to-r from-emerald-950/70 via-aerova-surface to-teal-950/60 border border-emerald-600/30 shadow-glow-emerald overflow-hidden">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div className="space-y-2">
                 <div className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                  <span className="w-2 h-2 rounded-full bg-emerald-400" aria-hidden="true" />
                   <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
                     Welcome to AEROVA • Urban Air Intelligence
                   </span>
                 </div>
-                <h1 className="text-xl sm:text-2xl font-black text-aerova-cream tracking-tight">
-                  Understand Your Air. Own Your Day.
-                </h1>
+                <p className="text-xl sm:text-2xl font-black text-aerova-cream tracking-tight">Understand Your Air. Own Your Day.</p>
                 <p className="text-xs sm:text-sm text-aerova-muted max-w-2xl leading-relaxed">
                   Transform raw particulate readings into practical, personalized daily actions. Protect children, elderly relatives, and your home without letting winter smog paralyze your everyday routine.
                 </p>
@@ -204,48 +159,53 @@ export default function AerovaApp() {
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <button
+                  type="button"
                   onClick={() => setIsOnboardingOpen(true)}
-                  className="px-3.5 py-2 text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl shadow-glow-emerald transition-all"
+                  className="px-3.5 py-2 text-xs font-semibold bg-emerald-700 hover:bg-emerald-700 text-white rounded-xl shadow-glow-emerald transition-all"
                 >
                   Personalize Family Shield
                 </button>
-                <button
-                  onClick={() => setShowWelcomeHero(false)}
-                  className="px-3 py-2 text-xs text-aerova-muted hover:text-aerova-cream"
-                >
+                <button type="button" onClick={() => setShowWelcomeHero(false)} className="px-3 py-2 text-xs text-aerova-muted hover:text-aerova-cream">
                   Dismiss
                 </button>
               </div>
             </div>
-          </div>
+          </section>
         )}
 
-        {/* Global Loading State */}
-        {isLoading && !airData && (
-          <div className="p-12 text-center space-y-3 aerova-card">
-            <RefreshCw className="w-8 h-8 text-emerald-400 animate-spin mx-auto" />
+        {isLoading && !airData && !error && (
+          <div role="status" className="p-12 text-center space-y-3 aerova-card">
+            <RefreshCw className="w-8 h-8 text-emerald-400 animate-spin mx-auto" aria-hidden="true" />
             <h2 className="text-sm font-bold text-aerova-cream">Fetching Live Atmospheric Readings...</h2>
-            <p className="text-xs text-aerova-muted">Ingesting Open-Meteo particulate forecasts and modeling local exposure...</p>
+            <p className="text-xs text-aerova-muted">Requesting Open-Meteo particulate forecasts for {profile.activeLocation.name}...</p>
           </div>
         )}
 
-        {/* Global Error Banner */}
-        {loadError && (
-          <div className="p-3.5 rounded-xl bg-amber-950/40 border border-amber-600/40 flex items-center justify-between text-xs text-amber-300">
-            <div className="flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-amber-400" />
-              <span>{loadError}</span>
+        {error && !airData && (
+          <div role="alert" className="p-6 rounded-2xl bg-amber-950/40 border border-amber-600/40 space-y-3 text-sm text-amber-200">
+            <div className="flex items-center gap-2 font-bold">
+              <AlertTriangle className="w-5 h-5 text-amber-400" aria-hidden="true" />
+              <span>{error}</span>
             </div>
-            <button
-              onClick={() => loadAirData()}
-              className="text-xs underline hover:text-white font-medium"
-            >
-              Retry Live Sync
-            </button>
+            <p className="text-xs text-amber-200/90">
+              AEROVA only shows real measurements as live data, so nothing is displayed until the provider responds. You can retry, or
+              explore the app with clearly-labelled simulated sample data.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={reload} className="flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-emerald-700 hover:bg-emerald-700 text-white rounded-xl">
+                <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                Retry live data
+              </button>
+              <button type="button" onClick={enableSampleMode} className="flex items-center gap-1.5 px-4 py-2 text-xs font-semibold border border-amber-500/50 hover:bg-amber-900/40 rounded-xl">
+                <FlaskConical className="w-3.5 h-3.5" aria-hidden="true" />
+                Explore with sample data
+              </button>
+            </div>
           </div>
         )}
 
-        {/* Dynamic Tab Rendering */}
+        {airData && isSample && <SampleDataBanner onRetryLive={disableSampleMode} />}
+
         {airData && (
           <>
             {activeTab === 'dashboard' && (
@@ -254,116 +214,60 @@ export default function AerovaApp() {
                 profile={profile}
                 completedActionIds={completedActionIds}
                 onToggleAction={handleToggleAction}
-                onNavigateTab={(tab) => {
-                  setActiveTab(tab);
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
-                onOpenSmogSurvival={() => {
-                  setActiveTab('smog-survival');
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
+                onNavigateTab={goToTab}
+                onOpenSmogSurvival={() => goToTab('smog-survival')}
                 streakData={streakData}
               />
             )}
-
-            {activeTab === 'explorer' && (
-              <AirQualityExplorer
-                airData={airData}
-                onScaleChange={handleUpdateScale}
-              />
-            )}
-
+            {activeTab === 'explorer' && <AirQualityExplorer airData={airData} onScaleChange={handleUpdateScale} />}
             {activeTab === 'planner' && (
-              <DailyPlanner
-                airData={airData}
-                profile={profile}
-                completedActionIds={completedActionIds}
-                onToggleAction={handleToggleAction}
-                onNavigateTab={(tab) => {
-                  setActiveTab(tab);
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
-              />
+              <DailyPlanner airData={airData} profile={profile} completedActionIds={completedActionIds} onToggleAction={handleToggleAction} onNavigateTab={goToTab} />
             )}
-
             {activeTab === 'smog-survival' && (
               <SmogSurvivalMode
                 airData={airData}
                 profile={profile}
                 isManualOverride={isSmogSurvivalManual}
-                onToggleManualOverride={() => setIsSmogSurvivalManual(!isSmogSurvivalManual)}
-                onNavigateTab={(tab) => {
-                  setActiveTab(tab);
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
+                onToggleManualOverride={() => setIsSmogSurvivalManual((v) => !v)}
               />
             )}
-
-            {activeTab === 'indoor' && (
-              <IndoorGuardian />
-            )}
-
-            {activeTab === 'simulator' && (
-              <WhatIfSimulator hourlyData={airData.hourly} />
-            )}
-
+            {activeTab === 'indoor' && <IndoorGuardian profile={profile} />}
+            {activeTab === 'simulator' && <WhatIfSimulator hourlyData={airData.hourly} />}
             {activeTab === 'missions' && (
-              <CleanAirMissions
-                missions={missions}
-                streakData={streakData}
-                onUpdateMissions={setMissions}
-                onUpdateStreak={setStreakData}
-              />
+              <CleanAirMissions missions={missions} streakData={streakData} onUpdateMissions={setMissions} onUpdateStreak={setStreakData} />
             )}
-
-            {activeTab === 'copilot' && (
-              <AirCopilot airData={airData} profile={profile} />
-            )}
+            {activeTab === 'copilot' && <AirCopilot airData={airData} profile={profile} />}
           </>
         )}
       </main>
 
-      {/* Global Modals */}
-      <OnboardingModal
-        isOpen={isOnboardingOpen}
-        onClose={() => setIsOnboardingOpen(false)}
-        profile={profile}
-        onSaveProfile={handleSaveProfile}
-      />
+      {isOnboardingOpen && (
+        <OnboardingModal onClose={() => setIsOnboardingOpen(false)} profile={profile} onSaveProfile={persistProfile} />
+      )}
+      {isProfileModalOpen && (
+        <HouseholdProfileModal onClose={() => setIsProfileModalOpen(false)} profile={profile} onSaveProfile={persistProfile} />
+      )}
+      {isSettingsModalOpen && (
+        <SettingsModal onClose={() => setIsSettingsModalOpen(false)} profile={profile} onUpdateScale={handleUpdateScale} onResetAllData={handleResetAllData} />
+      )}
 
-      <HouseholdProfileModal
-        isOpen={isProfileModalOpen}
-        onClose={() => setIsProfileModalOpen(false)}
-        profile={profile}
-        onSaveProfile={handleSaveProfile}
-      />
-
-      <SettingsModal
-        isOpen={isSettingsModalOpen}
-        onClose={() => setIsSettingsModalOpen(false)}
-        profile={profile}
-        onUpdateScale={handleUpdateScale}
-        onResetAllData={handleResetAllData}
-      />
-
-      {/* Footer */}
       <footer className="w-full border-t border-aerova-border bg-aerova-surface/60 py-6 text-xs text-aerova-muted mt-12">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-2">
             <div className="w-6 h-6 rounded-lg bg-emerald-600/30 flex items-center justify-center">
-              <Wind className="w-3.5 h-3.5 text-emerald-400" />
+              <Wind className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
             </div>
             <span className="font-semibold text-aerova-cream">AEROVA</span>
             <span>— PromptWars Virtual • Main Challenge 06</span>
           </div>
 
-          <div className="flex items-center gap-4 text-[11px]">
-            <span>Weather & Atmospheric Data: Open-Meteo & Copernicus CAMS</span>
-            <span>•</span>
-            <span>AI Reasoning: Google Gemini</span>
-            <span>•</span>
-            <button onClick={() => setIsSettingsModalOpen(true)} className="hover:text-aerova-cream underline">
-              Privacy & Settings
+          <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[11px]">
+            <span>Atmospheric data: Open-Meteo &amp; Copernicus CAMS</span>
+            <span aria-hidden="true">•</span>
+            <span>AI reasoning: Google Gemini</span>
+            <span aria-hidden="true">•</span>
+            <button type="button" onClick={() => setIsSettingsModalOpen(true)} className="hover:text-aerova-cream underline">
+              Privacy &amp; Settings
             </button>
           </div>
         </div>

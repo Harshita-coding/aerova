@@ -71,3 +71,50 @@ describe('AQI Scales Calculation & Multi-Pollutant US EPA Methodology', () => {
     expect(usResult.scaleDescription).not.toContain('CPCB');
   });
 });
+
+describe('AQI edge cases (regressions)', () => {
+  it('does not return AQI 0 for concentrations that fall between published breakpoint bands', () => {
+    // CPCB PM2.5 bands are 0-30 and 31-60: 30.5 used to fall through to AQI 0
+    const r = computeAqi({ pm2_5: 30.5, pm10: 0 }, 'INDIAN_NAQI');
+    expect(r.aqiValue).toBeGreaterThanOrEqual(50);
+    expect(r.aqiValue).toBeLessThanOrEqual(51);
+    // US PM2.5 gap 35.4 -> 35.5
+    const us = computeAqi({ pm2_5: 35.45, pm10: 0 }, 'US_EPA');
+    expect(us.aqiValue).toBeGreaterThanOrEqual(100);
+    // CPCB 120 -> 121 and 250 -> 251
+    expect(computeAqi({ pm2_5: 120.5, pm10: 0 }, 'INDIAN_NAQI').aqiValue).toBeGreaterThanOrEqual(300);
+    expect(computeAqi({ pm2_5: 250.5, pm10: 0 }, 'INDIAN_NAQI').aqiValue).toBeGreaterThanOrEqual(400);
+  });
+
+  it('is monotonic across a sweep of PM2.5 values on every scale', () => {
+    for (const scale of ['US_EPA', 'INDIAN_NAQI', 'EUROPEAN_AQI'] as const) {
+      let prev = -1;
+      for (let pm = 0; pm <= 600; pm += 0.5) {
+        const v = computeAqi({ pm2_5: pm, pm10: 0 }, scale).aqiValue;
+        expect(v).toBeGreaterThanOrEqual(prev);
+        prev = v;
+      }
+    }
+  });
+
+  it('caps at 500 for extreme values and handles zero / invalid input', () => {
+    expect(computeAqi({ pm2_5: 5000, pm10: 0 }, 'US_EPA').aqiValue).toBe(500);
+    expect(computeAqi({ pm2_5: 0, pm10: 0 }, 'US_EPA').aqiValue).toBe(0);
+    expect(computeAqi({ pm2_5: NaN, pm10: 0 }, 'US_EPA').aqiValue).toBe(0);
+  });
+
+  it('European index reports the governing pollutant and uses NO2 / O3 / SO2', () => {
+    const pm10 = computeAqi({ pm2_5: 5, pm10: 130 }, 'EUROPEAN_AQI');
+    expect(pm10.primaryPollutant).toBe('PM10');
+    expect(pm10.aqiValue).toBe(5);
+    const no2 = computeAqi({ pm2_5: 5, pm10: 10, nitrogen_dioxide: 300 }, 'EUROPEAN_AQI');
+    expect(no2.primaryPollutant).toBe('NO₂');
+    expect(no2.aqiValue).toBe(5);
+    expect(computeAqi({ pm2_5: 5, pm10: 10, ozone: 500 }, 'EUROPEAN_AQI').aqiValue).toBe(6);
+  });
+
+  it('ignores pollutants the provider did not report', () => {
+    const r = computeAqi({ pm2_5: 20, pm10: 30 }, 'US_EPA');
+    expect(r.primaryPollutant).toBe('PM2.5');
+  });
+});

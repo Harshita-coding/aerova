@@ -21,8 +21,10 @@ export interface TimeBlockPlan {
   period: TimeOfDay;
   label: string;
   timeRange: string;
+  /** Plain-language PM2.5 level for the period (derived from the forecast numbers). */
   expectedAqiCategory: string;
-  expectedPm25: number;
+  /** Forecast mean PM2.5 for the period, or null when the forecast does not cover it. */
+  expectedPm25: number | null;
   summary: string;
   actions: ActionItem[];
 }
@@ -37,7 +39,10 @@ export interface SmogSurvivalPlan {
   indoorAlternatives: Array<{
     outdoorActivity: string;
     indoorAlternative: string;
-    exposureReductionPercent: number;
+    /** Why the swap helps, in qualitative terms (AEROVA does not measure indoor air). */
+    rationale: string;
+    /** Optional note derived from the live forecast (only present when data supports it). */
+    forecastNote?: string;
   }>;
   familyChecklist: Array<{
     targetGroup: string;
@@ -73,7 +78,10 @@ export interface WhatIfComparisonResult {
   alternativePm25: number;
   plannedRelativeScore: number;
   alternativeRelativeScore: number;
+  /** Reduction in the relative score, clamped to 0–99 (0 when the alternative is not better). */
   reductionPercentage: number;
+  /** Signed change of the alternative vs the plan: negative = lower exposure, positive = higher. */
+  changePercentage: number;
   assumptions: string[];
   disclaimer: string;
 }

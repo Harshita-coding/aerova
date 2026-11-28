@@ -1,19 +1,8 @@
 'use client';
 
-import React from 'react';
-import { 
-  Calendar, 
-  Clock, 
-  CheckCircle2, 
-  Sun, 
-  Moon, 
-  Coffee, 
-  Flame, 
-  Wind, 
-  Activity, 
-  ShieldAlert,
-  ArrowRight
-} from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Sun, Moon, Coffee, Flame, ArrowRight } from 'lucide-react';
+import { ActionCheckbox } from '@/components/ui/ActionCheckbox';
 import { AirQualityPayload } from '@/types/airQuality';
 import { HouseholdProfile } from '@/types/household';
 import { generateDailyRecommendations } from '@/lib/engine/recommendationEngine';
@@ -34,14 +23,15 @@ export const DailyPlanner: React.FC<DailyPlannerProps> = ({
   onToggleAction,
   onNavigateTab,
 }) => {
-  const recSummary = generateDailyRecommendations(airData, profile);
-  const [selectedPeriod, setSelectedPeriod] = React.useState<TimeOfDay>('morning');
+  const recSummary = useMemo(() => generateDailyRecommendations(airData, profile), [airData, profile]);
+  const [selectedPeriod, setSelectedPeriod] = useState<TimeOfDay>('morning');
+  const activeBlock = recSummary.dailyBlocks.find((b) => b.period === selectedPeriod) ?? recSummary.dailyBlocks[0];
 
   const periodIcons: Record<TimeOfDay, React.ReactNode> = {
-    morning: <Coffee className="w-4 h-4 text-amber-400" />,
-    afternoon: <Sun className="w-4 h-4 text-emerald-400" />,
-    evening: <Flame className="w-4 h-4 text-orange-400" />,
-    night: <Moon className="w-4 h-4 text-purple-400" />,
+    morning: <Coffee className="w-4 h-4 text-amber-400" aria-hidden="true" />,
+    afternoon: <Sun className="w-4 h-4 text-emerald-400" aria-hidden="true" />,
+    evening: <Flame className="w-4 h-4 text-orange-400" aria-hidden="true" />,
+    night: <Moon className="w-4 h-4 text-purple-400" aria-hidden="true" />,
   };
 
   return (
@@ -61,16 +51,17 @@ export const DailyPlanner: React.FC<DailyPlannerProps> = ({
         </div>
 
         <button
+          type="button"
           onClick={() => onNavigateTab('simulator')}
           className="px-3.5 py-1.5 rounded-xl bg-aerova-surface border border-aerova-border hover:border-emerald-500/40 text-xs font-semibold text-emerald-300 flex items-center gap-1.5 transition-colors self-start sm:self-auto"
         >
           <span>Simulate Custom Workout Hour</span>
-          <ArrowRight className="w-3 h-3" />
+          <ArrowRight className="w-3 h-3" aria-hidden="true" />
         </button>
       </div>
 
       {/* Period Selector Tabs */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+      <div role="group" aria-label="Part of day" className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
         {recSummary.dailyBlocks.map((block) => {
           const isSelected = selectedPeriod === block.period;
           const actionsInBlock = block.actions;
@@ -78,7 +69,9 @@ export const DailyPlanner: React.FC<DailyPlannerProps> = ({
 
           return (
             <button
+              type="button"
               key={block.period}
+              aria-pressed={isSelected}
               onClick={() => setSelectedPeriod(block.period)}
               className={`p-3.5 rounded-xl text-left border transition-all ${
                 isSelected
@@ -105,9 +98,7 @@ export const DailyPlanner: React.FC<DailyPlannerProps> = ({
       </div>
 
       {/* Active Phase Details */}
-      {(() => {
-        const activeBlock = recSummary.dailyBlocks.find((b) => b.period === selectedPeriod)!;
-        return (
+      {(
           <div className="aerova-card p-5 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-aerova-border/50">
               <div className="flex items-center gap-3">
@@ -119,7 +110,7 @@ export const DailyPlanner: React.FC<DailyPlannerProps> = ({
                     {activeBlock.label} ({activeBlock.timeRange})
                   </h2>
                   <p className="text-xs text-aerova-muted">
-                    Expected Ambient Particulate: ~{activeBlock.expectedPm25} µg/m³ PM2.5
+                    Forecast mean PM2.5: {activeBlock.expectedPm25 === null ? 'unavailable' : `${activeBlock.expectedPm25} µg/m³`}
                   </p>
                 </div>
               </div>
@@ -130,7 +121,7 @@ export const DailyPlanner: React.FC<DailyPlannerProps> = ({
             </div>
 
             <p className="text-xs text-aerova-muted italic bg-aerova-surface/40 p-3 rounded-xl border border-aerova-border/40">
-              "{activeBlock.summary}"
+              &ldquo;{activeBlock.summary}&rdquo;
             </p>
 
             {/* Actions in this phase */}
@@ -152,16 +143,7 @@ export const DailyPlanner: React.FC<DailyPlannerProps> = ({
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-start gap-3">
-                        <button
-                          onClick={() => onToggleAction(act.id)}
-                          className={`w-5 h-5 rounded-md flex items-center justify-center mt-0.5 border transition-colors ${
-                            isDone
-                              ? 'bg-emerald-600 border-emerald-500 text-white'
-                              : 'border-aerova-border hover:border-emerald-500 text-transparent'
-                          }`}
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5 fill-current" />
-                        </button>
+                        <ActionCheckbox checked={isDone} onToggle={() => onToggleAction(act.id)} label={`${act.title}: mark as done`} />
                         <div>
                           <div className="flex items-center gap-2">
                             <span className={`text-sm font-bold ${isDone ? 'line-through text-aerova-muted' : 'text-aerova-cream'}`}>
@@ -180,11 +162,11 @@ export const DailyPlanner: React.FC<DailyPlannerProps> = ({
 
                     <div className="mt-3 pt-2.5 border-t border-aerova-border/30 grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] text-aerova-muted">
                       <div>
-                        <strong className="text-emerald-400 font-medium">Underlying Cause: </strong>
+                        <strong className="text-emerald-400 font-medium">Why: </strong>
                         {act.why}
                       </div>
                       <div>
-                        <strong className="text-teal-400 font-medium">Reconsider Trigger: </strong>
+                        <strong className="text-teal-400 font-medium">Reconsider when: </strong>
                         {act.reconsiderCondition}
                       </div>
                     </div>
@@ -193,8 +175,7 @@ export const DailyPlanner: React.FC<DailyPlannerProps> = ({
               })}
             </div>
           </div>
-        );
-      })()}
+      )}
     </div>
   );
 };

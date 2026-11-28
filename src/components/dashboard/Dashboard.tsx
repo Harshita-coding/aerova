@@ -1,25 +1,24 @@
 'use client';
 
-import React from 'react';
-import { 
-  ShieldAlert, 
-  Wind, 
-  CheckCircle2, 
-  Clock, 
-  Sparkles, 
-  ChevronRight, 
+import React, { useMemo } from 'react';
+import {
+  ShieldAlert,
+  Clock,
+  Sparkles,
+  ChevronRight,
   ArrowUpRight,
-  ShieldCheck,
   AlertTriangle,
   Flame,
   Sun,
   Activity,
-  Award
+  Award,
 } from 'lucide-react';
+import { ActionCheckbox } from '@/components/ui/ActionCheckbox';
 import { AirQualityPayload } from '@/types/airQuality';
 import { HouseholdProfile } from '@/types/household';
 import { generateDailyRecommendations } from '@/lib/engine/recommendationEngine';
-import { StreakData } from '@/lib/storage/localStorage';
+import { StreakData, visibleStreak } from '@/lib/engine/missions';
+import { localDateKey } from '@/lib/utils/date';
 
 interface DashboardProps {
   airData: AirQualityPayload;
@@ -40,7 +39,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onOpenSmogSurvival,
   streakData,
 }) => {
-  const recSummary = generateDailyRecommendations(airData, profile);
+  const recSummary = useMemo(() => generateDailyRecommendations(airData, profile), [airData, profile]);
+  const streakDays = visibleStreak(streakData, localDateKey());
+  const doneCount = recSummary.quickActions.filter((a) => completedActionIds.includes(a.id)).length;
+  const strip = airData.hourly.slice(0, 12);
+  const stripMax = Math.max(...strip.map((item) => item.pm2_5), 1);
   const currentAqi = airData.current.aqi;
   const currentPm25 = airData.current.pollutants.pm2_5;
   const cleanestWindow = airData.cleanAirWindows[0];
@@ -62,7 +65,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 {recSummary.primaryBanner.badge}
               </span>
               <span className="text-xs text-aerova-muted">
-                Observed {airData.dataSource.observedAt || 'Current'} • Sync {airData.dataSource.retrievedAt}
+                {airData.dataSource.observedAt ? `Observed ${airData.dataSource.observedAt}` : 'Latest hourly value'} • Fetched {airData.dataSource.retrievedAt}{airData.dataSource.timezone ? ` (${airData.dataSource.timezone} time)` : ''}
               </span>
             </div>
 
@@ -85,6 +88,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               </button>
             )}
             <button
+              type="button"
               onClick={() => onNavigateTab('planner')}
               className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-aerova-card hover:bg-aerova-cardHover border border-aerova-border text-aerova-cream transition-all"
             >
@@ -145,12 +149,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
             </div>
             <div className="flex justify-between text-xs">
               <span className="text-aerova-muted">Nitrogen Dioxide (NO₂)</span>
-              <span className="font-semibold text-aerova-cream">{airData.current.pollutants.nitrogen_dioxide} µg/m³</span>
+              <span className="font-semibold text-aerova-cream">
+                {airData.current.pollutants.nitrogen_dioxide !== undefined ? `${airData.current.pollutants.nitrogen_dioxide} µg/m³` : 'Not reported'}
+              </span>
             </div>
           </div>
 
           <p className="text-xs text-aerova-muted italic">
-            "{currentAqi.healthSummary}"
+            &ldquo;{currentAqi.healthSummary}&rdquo;
           </p>
 
           <button
@@ -168,7 +174,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
             <div className="flex items-center gap-2">
               <Clock className="w-4 h-4 text-emerald-400" />
               <span className="text-xs font-semibold text-aerova-muted uppercase tracking-wider">
-                Today's Lower-Pollution Windows (24-Hour Trajectory)
+                Lower-Pollution Window (Next 12 Hours Shown)
               </span>
             </div>
             <button
@@ -204,20 +210,29 @@ export const Dashboard: React.FC<DashboardProps> = ({
             </div>
           )}
 
-          {/* 24-Hour Hourly Spark Strip */}
+          {!cleanestWindow && (
+            <p className="p-3 rounded-xl bg-aerova-surface border border-aerova-border text-xs text-aerova-muted">
+              No lower-pollution window could be determined from the available forecast.
+            </p>
+          )}
+
+          {/* Hourly Spark Strip */}
           <div className="space-y-2">
             <div className="text-[11px] text-aerova-muted flex justify-between">
               <span>Hourly Particulate Curve</span>
               <span>Green bar = Lower-Pollution Window</span>
             </div>
-            <div className="grid grid-cols-12 gap-1 h-20 items-end pt-2 bg-aerova-surface/50 p-2 rounded-xl border border-aerova-border">
-              {airData.hourly.slice(0, 12).map((h, i) => {
-                const maxVal = Math.max(...airData.hourly.slice(0, 12).map((item) => item.pm2_5), 1);
-                const heightPct = Math.max(15, Math.round((h.pm2_5 / maxVal) * 100));
+            <div
+              role="img"
+              aria-label={`Hourly PM2.5 for the next ${strip.length} hours in micrograms per cubic metre: ${strip.map((h) => `${h.hourLabel} ${h.pm2_5}`).join(', ')}.${cleanestWindow ? ` Lower-pollution window ${cleanestWindow.displayRange}.` : ''}`}
+              className="grid grid-cols-12 gap-1 h-20 items-end pt-2 bg-aerova-surface/50 p-2 rounded-xl border border-aerova-border"
+            >
+              {strip.map((h, i) => {
+                const heightPct = Math.max(15, Math.round((h.pm2_5 / stripMax) * 100));
                 return (
-                  <div key={i} className="flex flex-col items-center gap-1 group relative h-full justify-end">
+                  <div key={i} title={`${h.hourLabel}: ${h.pm2_5} µg/m³`} className="flex flex-col items-center gap-1 group relative h-full justify-end">
                     {/* Hover tooltip */}
-                    <div className="absolute -top-8 hidden group-hover:flex bg-black text-[10px] text-white px-1.5 py-0.5 rounded whitespace-nowrap z-20 pointer-events-none">
+                    <div aria-hidden="true" className="absolute -top-8 hidden group-hover:flex bg-black text-[10px] text-white px-1.5 py-0.5 rounded whitespace-nowrap z-20 pointer-events-none">
                       {h.hourLabel}: {h.pm2_5} µg/m³
                     </div>
                     <div
@@ -262,7 +277,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
             <div className="p-2 rounded-lg bg-aerova-surface border border-aerova-border flex items-center justify-between">
               <div>
                 <span className="text-[10px] text-aerova-muted block">Missions Streak</span>
-                <span className="font-semibold text-emerald-400">{streakData.currentStreak} Days 🔥</span>
+                <span className="font-semibold text-emerald-400">{streakDays} {streakDays === 1 ? 'Day' : 'Days'}</span>
               </div>
               <Award className="w-4 h-4 text-emerald-400" />
             </div>
@@ -275,14 +290,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
         <div className="flex items-center justify-between">
           <div>
             <h2 className="text-base font-bold text-aerova-cream tracking-tight">
-              Today's Key Actions
+              Today&apos;s Key Actions
             </h2>
             <p className="text-xs text-aerova-muted">
               Direct, deterministic guidance tailored to current particulate levels and your household setup.
             </p>
           </div>
           <span className="text-xs text-aerova-muted">
-            {completedActionIds.length}/{recSummary.quickActions.length} Completed
+            {doneCount}/{recSummary.quickActions.length} Completed
           </span>
         </div>
 
@@ -298,16 +313,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-start gap-3">
-                    <button
-                      onClick={() => onToggleAction(action.id)}
-                      className={`w-5 h-5 rounded-md flex items-center justify-center mt-0.5 border transition-colors ${
-                        isDone
-                          ? 'bg-emerald-600 border-emerald-500 text-white'
-                          : 'border-aerova-border hover:border-emerald-500 text-transparent'
-                      }`}
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5 fill-current" />
-                    </button>
+                    <ActionCheckbox checked={isDone} onToggle={() => onToggleAction(action.id)} label={`${action.title}: mark as done`} />
                     <div>
                       <div className="flex items-center gap-2">
                         <span className={`text-sm font-bold ${isDone ? 'line-through text-aerova-muted' : 'text-aerova-cream'}`}>

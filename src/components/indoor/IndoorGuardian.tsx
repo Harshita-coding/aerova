@@ -1,30 +1,32 @@
 'use client';
 
 import React, { useState } from 'react';
-import { 
-  Flame, 
-  Wind, 
-  Bed, 
-  Sparkles, 
-  CheckCircle2, 
-  Calculator, 
-  Wrench, 
-  Info,
-  ShieldCheck,
-  AlertCircle
-} from 'lucide-react';
+import { Flame, Wind, Bed, CheckCircle2, Wrench, Info } from 'lucide-react';
+import { ActionCheckbox } from '@/components/ui/ActionCheckbox';
+import { HouseholdProfile } from '@/types/household';
 import { 
   INDOOR_ROOM_CHECKLISTS, 
   DIY_BOX_FAN_GUIDE, 
   calculateRequiredCadr 
 } from '@/lib/engine/indoorGuardian';
 
-export const IndoorGuardian: React.FC = () => {
+interface IndoorGuardianProps {
+  profile: HouseholdProfile;
+}
+
+/** Average room size implied by the household profile, kept inside the calculator's slider range. */
+function defaultRoomArea(profile: HouseholdProfile): number {
+  const { estimatedFloorAreaSqFt, roomCount } = profile.homeEnvironment;
+  const perRoom = Math.round(estimatedFloorAreaSqFt / Math.max(1, roomCount) / 10) * 10;
+  return Math.min(1200, Math.max(80, perRoom));
+}
+
+export const IndoorGuardian: React.FC<IndoorGuardianProps> = ({ profile }) => {
   const [activeTab, setActiveTab] = useState<'checklists' | 'cadr' | 'diy'>('checklists');
-  const [checkedItems, setCheckedItems] = useState<string[]>(['k-1', 'b-1']);
+  const [checkedItems, setCheckedItems] = useState<string[]>([]);
 
   // CADR Calculator state
-  const [floorArea, setFloorArea] = useState<number>(350);
+  const [floorArea, setFloorArea] = useState<number>(() => defaultRoomArea(profile));
   const [ceilingHeight, setCeilingHeight] = useState<number>(9);
   const cadrResult = calculateRequiredCadr(floorArea, ceilingHeight, 4);
 
@@ -46,35 +48,41 @@ export const IndoorGuardian: React.FC = () => {
             </span>
           </div>
           <p className="text-xs text-aerova-muted mt-1">
-            Science-backed strategies to keep indoor PM2.5 significantly lower than the street level outside.
+            Practical steps that can help reduce indoor particulate exposure when the air outside is poor.
           </p>
         </div>
 
         {/* Sub-tabs */}
-        <div className="flex p-1 rounded-xl bg-aerova-surface border border-aerova-border text-xs">
+        <div role="group" aria-label="Indoor Guardian sections" className="flex flex-wrap p-1 rounded-xl bg-aerova-surface border border-aerova-border text-xs">
           <button
+            type="button"
+            aria-pressed={activeTab === 'checklists'}
             onClick={() => setActiveTab('checklists')}
             className={`px-3 py-1.5 rounded-lg transition-colors ${
-              activeTab === 'checklists' ? 'bg-emerald-600 text-white font-semibold' : 'text-aerova-muted hover:text-aerova-cream'
+              activeTab === 'checklists' ? 'bg-emerald-700 text-white font-semibold' : 'text-aerova-muted hover:text-aerova-cream'
             }`}
           >
             Room Checklists
           </button>
           <button
+            type="button"
+            aria-pressed={activeTab === 'cadr'}
             onClick={() => setActiveTab('cadr')}
             className={`px-3 py-1.5 rounded-lg transition-colors ${
-              activeTab === 'cadr' ? 'bg-emerald-600 text-white font-semibold' : 'text-aerova-muted hover:text-aerova-cream'
+              activeTab === 'cadr' ? 'bg-emerald-700 text-white font-semibold' : 'text-aerova-muted hover:text-aerova-cream'
             }`}
           >
             Purifier Sizing (CADR)
           </button>
           <button
+            type="button"
+            aria-pressed={activeTab === 'diy'}
             onClick={() => setActiveTab('diy')}
             className={`px-3 py-1.5 rounded-lg transition-colors ${
-              activeTab === 'diy' ? 'bg-emerald-600 text-white font-semibold' : 'text-aerova-muted hover:text-aerova-cream'
+              activeTab === 'diy' ? 'bg-emerald-700 text-white font-semibold' : 'text-aerova-muted hover:text-aerova-cream'
             }`}
           >
-            $30 DIY HEPA Box-Fan
+            DIY Box-Fan Air Cleaner
           </button>
         </div>
       </div>
@@ -84,7 +92,7 @@ export const IndoorGuardian: React.FC = () => {
         <Info className="w-4 h-4 text-emerald-400 mt-0.5 shrink-0" />
         <div>
           <strong className="text-aerova-cream">Honest Sensor Protocol: </strong>
-          AEROVA provides verified physics-based filtration models and operational guidance. We never pretend to display real-time indoor measurements without verified physical indoor hardware sensors connected to your room.
+          AEROVA provides sizing calculations and operational guidance. It never displays indoor air measurements, because it has no indoor sensors.
         </div>
       </div>
 
@@ -107,23 +115,14 @@ export const IndoorGuardian: React.FC = () => {
                     return (
                       <div
                         key={item.id}
-                        onClick={() => toggleItem(item.id)}
-                        className={`p-3 rounded-xl border cursor-pointer transition-all ${
+                        className={`p-3 rounded-xl border transition-all ${
                           isChecked
                             ? 'bg-aerova-surface/30 border-aerova-border/30 opacity-70'
                             : 'bg-aerova-surface border-aerova-border hover:border-emerald-500/40'
                         }`}
                       >
                         <div className="flex items-start gap-2.5">
-                          <button
-                            className={`w-4 h-4 rounded mt-0.5 flex items-center justify-center border transition-colors ${
-                              isChecked
-                                ? 'bg-emerald-600 border-emerald-500 text-white'
-                                : 'border-aerova-border text-transparent'
-                            }`}
-                          >
-                            <CheckCircle2 className="w-3 h-3 fill-current" />
-                          </button>
+                          <ActionCheckbox checked={isChecked} onToggle={() => toggleItem(item.id)} label={item.text} size="sm" />
                           <div className="space-y-1">
                             <span className={`text-xs font-semibold ${isChecked ? 'line-through text-aerova-muted' : 'text-aerova-cream'}`}>
                               {item.text}
@@ -151,7 +150,7 @@ export const IndoorGuardian: React.FC = () => {
               Clean Air Delivery Rate (CADR) Sizing Calculator
             </h2>
             <p className="text-xs text-aerova-muted mt-1">
-              An undersized purifier cannot keep up with window infiltration. Calculate exactly how many cubic feet per minute (CFM) your room requires for 4 complete air cleans per hour.
+              An undersized purifier struggles to keep up when outdoor air leaks in. Estimate the cubic feet per minute (CFM) your room needs for about 4 complete air changes per hour. The starting room size comes from your household profile.
             </p>
           </div>
 
@@ -160,10 +159,11 @@ export const IndoorGuardian: React.FC = () => {
             <div className="space-y-4 p-4 rounded-xl bg-aerova-surface border border-aerova-border">
               <div>
                 <div className="flex justify-between text-xs font-semibold text-aerova-cream mb-1">
-                  <span>Room Floor Area</span>
+                  <label htmlFor="cadr-area">Room Floor Area</label>
                   <span className="text-emerald-400 font-mono">{floorArea} sq ft</span>
                 </div>
                 <input
+                  id="cadr-area"
                   type="range"
                   min={80}
                   max={1200}
@@ -177,10 +177,11 @@ export const IndoorGuardian: React.FC = () => {
 
               <div>
                 <div className="flex justify-between text-xs font-semibold text-aerova-cream mb-1">
-                  <span>Ceiling Height</span>
+                  <label htmlFor="cadr-height">Ceiling Height</label>
                   <span className="text-emerald-400 font-mono">{ceilingHeight} ft</span>
                 </div>
                 <input
+                  id="cadr-height"
                   type="range"
                   min={7}
                   max={14}
@@ -215,7 +216,7 @@ export const IndoorGuardian: React.FC = () => {
               </div>
 
               <div className="pt-3 border-t border-aerova-border/50 text-[11px] text-emerald-300 bg-emerald-950/40 p-2.5 rounded-lg border border-emerald-500/30">
-                <strong>Rule of Thumb:</strong> When buying an air purifier, verify the manufacturer's CADR rating for smoke/particulate matter matches or exceeds this number.
+                <strong>Rule of Thumb:</strong> When buying an air purifier, verify the manufacturer&apos;s CADR rating for smoke/particulate matter matches or exceeds this number.
               </div>
             </div>
           </div>
@@ -267,7 +268,7 @@ export const IndoorGuardian: React.FC = () => {
           </div>
 
           <div className="p-3.5 rounded-xl bg-emerald-950/30 border border-emerald-500/30 text-xs text-emerald-300">
-            <strong>Scientific Validation: </strong>
+            <strong>What the evidence says: </strong>
             {DIY_BOX_FAN_GUIDE.scientificNotice}
           </div>
         </div>

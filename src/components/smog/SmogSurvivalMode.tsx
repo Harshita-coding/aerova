@@ -1,18 +1,8 @@
 'use client';
 
-import React from 'react';
-import { 
-  ShieldAlert, 
-  Lock, 
-  Wind, 
-  AlertTriangle, 
-  CheckCircle2, 
-  Users, 
-  Moon, 
-  Sparkles,
-  Info,
-  ArrowRight
-} from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Users, Moon, Info } from 'lucide-react';
+import { ActionCheckbox } from '@/components/ui/ActionCheckbox';
 import { AirQualityPayload } from '@/types/airQuality';
 import { HouseholdProfile } from '@/types/household';
 import { evaluateSmogSurvivalPlan } from '@/lib/engine/smogSurvival';
@@ -22,7 +12,6 @@ interface SmogSurvivalModeProps {
   profile: HouseholdProfile;
   isManualOverride: boolean;
   onToggleManualOverride: () => void;
-  onNavigateTab: (tab: string) => void;
 }
 
 export const SmogSurvivalMode: React.FC<SmogSurvivalModeProps> = ({
@@ -30,10 +19,9 @@ export const SmogSurvivalMode: React.FC<SmogSurvivalModeProps> = ({
   profile,
   isManualOverride,
   onToggleManualOverride,
-  onNavigateTab,
 }) => {
-  const survivalPlan = evaluateSmogSurvivalPlan(airData, profile, isManualOverride);
-  const [checkedDirectives, setCheckedDirectives] = React.useState<string[]>([]);
+  const survivalPlan = useMemo(() => evaluateSmogSurvivalPlan(airData, profile, isManualOverride), [airData, profile, isManualOverride]);
+  const [checkedDirectives, setCheckedDirectives] = useState<string[]>([]);
 
   const toggleDirective = (id: string) => {
     setCheckedDirectives((prev) =>
@@ -45,14 +33,16 @@ export const SmogSurvivalMode: React.FC<SmogSurvivalModeProps> = ({
     <div className="space-y-6">
       {/* Alert Header Banner */}
       <div className={`p-6 rounded-2xl border ${
-        survivalPlan.severityLevel === 'emergency_shield'
+        !survivalPlan.isActive
+          ? 'bg-aerova-surface border-aerova-border'
+          : survivalPlan.severityLevel === 'emergency_shield'
           ? 'bg-rose-950/60 border-rose-600/60 shadow-glow-rose'
           : 'bg-amber-950/50 border-amber-600/50 shadow-glow-amber'
       } relative overflow-hidden`}>
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="space-y-2">
             <div className="flex items-center gap-2">
-              <span className="w-3 h-3 rounded-full bg-rose-500 animate-ping" />
+              {survivalPlan.isActive && <span className="w-3 h-3 rounded-full bg-rose-500 animate-ping" aria-hidden="true" />}
               <span className="px-2.5 py-0.5 rounded text-xs font-bold uppercase tracking-wider bg-rose-900/90 text-rose-200 border border-rose-500/40">
                 Signature Feature • Smog Shield
               </span>
@@ -65,12 +55,14 @@ export const SmogSurvivalMode: React.FC<SmogSurvivalModeProps> = ({
               {survivalPlan.headline}
             </h1>
             <p className="text-xs sm:text-sm text-aerova-muted max-w-2xl leading-relaxed">
-              Designed to preserve health, routine, and composure during severe urban winter pollution episodes.
+              Practical guidance for keeping your routine going during severe urban pollution episodes. General information, not medical advice.
             </p>
           </div>
 
           <div className="flex items-center gap-2">
             <button
+              type="button"
+              aria-pressed={isManualOverride}
               onClick={onToggleManualOverride}
               className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition-all ${
                 isManualOverride
@@ -78,7 +70,7 @@ export const SmogSurvivalMode: React.FC<SmogSurvivalModeProps> = ({
                   : 'bg-aerova-surface text-aerova-cream border-aerova-border hover:border-amber-500/40'
               }`}
             >
-              {isManualOverride ? 'Manual Override: ON' : 'Toggle Manual Shield'}
+              {isManualOverride ? 'Manual Override: ON' : 'Turn On Manual Shield'}
             </button>
           </div>
         </div>
@@ -87,7 +79,7 @@ export const SmogSurvivalMode: React.FC<SmogSurvivalModeProps> = ({
         <div className="mt-5 p-4 rounded-xl bg-aerova-surface/70 border border-aerova-border/60 text-xs text-aerova-cream leading-relaxed space-y-1.5">
           <div className="flex items-center gap-2 text-emerald-400 font-bold uppercase text-[10px] tracking-wider">
             <Info className="w-3.5 h-3.5" />
-            <span>The Science (Why This Happens & Why Panic Is Unnecessary)</span>
+            <span>Background (Why This Happens &amp; Why Panic Is Unnecessary)</span>
           </div>
           <p className="text-aerova-muted">
             {survivalPlan.calmExplanation}
@@ -117,16 +109,7 @@ export const SmogSurvivalMode: React.FC<SmogSurvivalModeProps> = ({
                 }`}
               >
                 <div className="flex items-start gap-3">
-                  <button
-                    onClick={() => toggleDirective(dir.id)}
-                    className={`w-5 h-5 rounded-md flex items-center justify-center mt-0.5 border transition-colors ${
-                      isChecked
-                        ? 'bg-rose-600 border-rose-500 text-white'
-                        : 'border-aerova-border hover:border-rose-500 text-transparent'
-                    }`}
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5 fill-current" />
-                  </button>
+                  <ActionCheckbox checked={isChecked} onToggle={() => toggleDirective(dir.id)} label={`${dir.title}: mark as done`} tone="rose" />
                   <div className="space-y-1">
                     <span className={`text-sm font-bold ${isChecked ? 'line-through text-aerova-muted' : 'text-aerova-cream'}`}>
                       {dir.title}
@@ -157,9 +140,7 @@ export const SmogSurvivalMode: React.FC<SmogSurvivalModeProps> = ({
           <h2 className="text-sm font-bold text-aerova-cream uppercase tracking-wider">
             Smart Activity Substitutions (Harm Reduction)
           </h2>
-          <span className="text-xs text-emerald-400 font-semibold">
-            Up to 85% Exposure Reduction
-          </span>
+          <span className="text-xs text-aerova-muted">Qualitative guidance; AEROVA does not measure indoor air</span>
         </div>
 
         <div className="divide-y divide-aerova-border/40">
@@ -175,8 +156,9 @@ export const SmogSurvivalMode: React.FC<SmogSurvivalModeProps> = ({
                 </div>
               </div>
 
-              <div className="px-2.5 py-1 rounded-lg bg-emerald-950/60 border border-emerald-600/40 text-emerald-300 font-bold text-xs self-start sm:self-auto">
-                -{alt.exposureReductionPercent}% Particulate Load
+              <div className="sm:max-w-xs px-2.5 py-1.5 rounded-lg bg-emerald-950/60 border border-emerald-600/40 text-emerald-300 text-[11px] self-start sm:self-auto space-y-1">
+                <p>{alt.rationale}</p>
+                {alt.forecastNote && <p className="font-semibold">{alt.forecastNote}</p>}
               </div>
             </div>
           ))}
@@ -209,11 +191,11 @@ export const SmogSurvivalMode: React.FC<SmogSurvivalModeProps> = ({
         <div className="flex items-center gap-2">
           <Moon className="w-4 h-4 text-purple-400" />
           <h2 className="text-sm font-bold text-aerova-cream uppercase tracking-wider">
-            Nighttime Respiratory Recovery Checklist
+            Night-time Bedroom Checklist
           </h2>
         </div>
         <p className="text-xs text-aerova-muted">
-          Your body repairs airway inflammation during sleep. Preparing your bedroom prevents nocturnal coughing and morning asthma flares.
+          Preparing your bedroom before sleep can help keep the air you breathe overnight cleaner. If symptoms such as night-time cough or wheeze persist, speak to a clinician.
         </p>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-xs text-aerova-cream">
